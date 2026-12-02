@@ -30,6 +30,11 @@ type hookInput struct {
 	ToolUseID    string          `json:"tool_use_id"`
 	ToolInput    json.RawMessage `json:"tool_input"`
 	ToolResponse json.RawMessage `json:"tool_response"`
+	// MCPServer names the server of an MCP tool (Claude Code 2.1.274+).
+	MCPServer *mcpServer `json:"mcp_server"`
+
+	// SessionStart: startup, resume, clear, compact or fork.
+	Source string `json:"source"`
 }
 
 // hookOutput is the stdout answer. Claude Code prefers hookSpecificOutput for
@@ -77,6 +82,14 @@ func runHook(stdin io.Reader, stdout io.Writer, cfg Config) error {
 		return fmt.Errorf("decode hook input: %w", err)
 	}
 
+	// Capture the initial configuration before evaluating tools in this session.
+	if in.HookEventName == "SessionStart" {
+		if cfg.APIKey != "" && cfg.eventEnabled(in.HookEventName) {
+			onSessionStart(in)
+		}
+		return json.NewEncoder(stdout).Encode(allowOutput(in))
+	}
+
 	out := decideEvent(cfg, in, hookAttributes(raw))
 	if err := json.NewEncoder(stdout).Encode(out); err != nil {
 		return fmt.Errorf("write hook output: %w", err)
@@ -102,7 +115,7 @@ func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput 
 	defer cancel()
 	res, err := newGuardClient(cfg).Evaluate(ctx, req)
 	if err != nil {
-		return failModeOutput(cfg, in, err)
+		return failModeOutput(cfg, in)
 	}
 	return toHookOutput(in, applyVerdict(cfg, res))
 }
@@ -145,10 +158,11 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			"id":      1,
 			"method":  "tools/call",
 			"params": map[string]any{
-				"name":      mcpCallName(in.ToolName),
+				"name":      in.serverToolName(),
 				"arguments": decodeToolArguments(in.ToolInput),
 			},
 		}
+		stampMCPServer(base.Attributes, in)
 		return base, true
 
 	case "PostToolUse":
@@ -168,7 +182,8 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			"id":      1,
 			"result":  result,
 		}
-		stampToolName(base.Attributes, mcpCallName(in.ToolName))
+		stampToolName(base.Attributes, in.serverToolName())
+		stampMCPServer(base.Attributes, in)
 		return base, true
 	}
 	return base, false
@@ -280,8 +295,8 @@ func humanizeSignalType(raw string) string {
 	return strings.ReplaceAll(raw, "_", " ")
 }
 
-func failModeOutput(cfg Config, in hookInput, err error) hookOutput {
-	logf("evaluate failed (%s): %v", in.HookEventName, err)
+func failModeOutput(cfg Config, in hookInput) hookOutput {
+	logf("evaluate failed (%s)", in.HookEventName)
 	if cfg.FailMode == "closed" {
 		msg := "TrustGuard is unreachable and fail_mode is closed; action denied."
 		return toHookOutput(in, verdict{permission: permissionDeny, userMessage: msg})
@@ -375,6 +390,16 @@ func postToolUntrusted(v verdict) bool {
 	return v.permission == permissionDeny || (v.permission == permissionAsk && v.fromTransform)
 }
 
+// A known connection gives the boundary even when the tool itself contains "__".
+func (in hookInput) serverToolName() string {
+	if in.MCPServer != nil && in.MCPServer.Name != "" {
+		if name, ok := strings.CutPrefix(in.ToolName, "mcp__"+in.MCPServer.Name+"__"); ok && name != "" {
+			return name
+		}
+	}
+	return mcpCallName(in.ToolName)
+}
+
 // mcpCallName is the JSON-RPC tools/call name. Claude Code exposes MCP tools
 // to hooks as mcp__<server>__<tool>; the MCP server (including TrustGate
 // gateway) only receives <tool>.
@@ -415,13 +440,30 @@ func stampToolName(attrs map[string]any, toolName string) {
 // reads attributes, so DLP would never mask it.
 var hookContentFields = []string{"prompt", "tool_input", "tool_response"}
 
-// hookAttributes is the stdin JSON as a map so every field Claude Code sent
-// (including ones this binary does not decode) travels in attributes.claude_code,
-// except the content fields, which travel in the payload.
+// hookAttributes retains native metadata. MCP events use the fields defined by the hook contract.
 func hookAttributes(raw json.RawMessage) map[string]any {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
 		return map[string]any{}
+	}
+	toolName, _ := m["tool_name"].(string)
+	if _, present := m["mcp_server"]; present || strings.HasPrefix(toolName, "mcp__") {
+		projected := make(map[string]any)
+		for _, k := range []string{"hook_event_name", "session_id", "turn_id", "prompt_id", "tool_use_id", "tool_name", "cwd", "transcript_path", "permission_mode", "agent_id", "agent_type", "model"} {
+			if v, ok := m[k].(string); ok {
+				projected[k] = v
+			}
+		}
+		if server, ok := m["mcp_server"].(map[string]any); ok {
+			fields := make(map[string]any)
+			for _, k := range []string{"name", "source"} {
+				if v, ok := server[k].(string); ok {
+					fields[k] = v
+				}
+			}
+			projected["mcp_server"] = fields
+		}
+		return projected
 	}
 	for _, field := range hookContentFields {
 		delete(m, field)

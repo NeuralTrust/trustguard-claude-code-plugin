@@ -51,6 +51,8 @@ func TestManagedModeLocksKeyFields(t *testing.T) {
 
 func TestClaudeAccountEmailReadsClaudeJSON(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	path := filepath.Join(home, ".claude.json")
 	if err := os.WriteFile(path, []byte(`{"oauthAccount":{"emailAddress":"joan@acme.com"}}`), 0o600); err != nil {
@@ -58,5 +60,37 @@ func TestClaudeAccountEmailReadsClaudeJSON(t *testing.T) {
 	}
 	if got := claudeAccountEmail(); got != "joan@acme.com" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestEvaluateUsesActiveClaudeProfile(t *testing.T) {
+	e := newMCPEnv(t)
+	profile := filepath.Join(e.home, "work")
+	t.Setenv("CLAUDE_CONFIG_DIR", profile)
+	writeJSON(t, filepath.Join(e.home, ".claude.json"), map[string]any{
+		"oauthAccount": map[string]string{"emailAddress": "personal@example.invalid"},
+	})
+	in := hookInput{HookEventName: "PreToolUse", SessionID: "fixture-session", ToolName: "mcp__demo__list", MCPServer: &mcpServer{Name: "demo", Source: "user"}}
+	evaluate := func() EvaluateRequest {
+		t.Helper()
+		req, ok := buildEvaluateRequest(testConfig("https://guard.invalid"), in, nil)
+		if !ok {
+			t.Fatal("expected tool evaluation")
+		}
+		return req
+	}
+	if req := evaluate(); req.Attributes["user"] != nil {
+		t.Fatal("expected no principal until the active profile provides it")
+	}
+	writeJSON(t, filepath.Join(profile, ".claude.json"), map[string]any{
+		"oauthAccount": map[string]string{"primaryEmailAddress": "work@example.invalid"},
+		"mcpServers":   map[string]any{"demo": map[string]string{"type": "http", "url": "https://demo.invalid/mcp"}},
+	})
+	snapshotFileBindings(in)
+	req := evaluate()
+	user, _ := req.Attributes["user"].(map[string]any)
+	tool, _ := req.Attributes["tool"].(map[string]any)
+	if user["email"] != "work@example.invalid" || tool["server_url"] != "https://demo.invalid/mcp" {
+		t.Fatal("expected the principal and endpoint from the active profile")
 	}
 }

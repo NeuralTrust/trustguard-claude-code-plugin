@@ -231,6 +231,13 @@ func TestMCPCallName(t *testing.T) {
 	}
 }
 
+func TestServerToolNameWithSeparators(t *testing.T) {
+	in := hookInput{ToolName: "mcp__work__files__read__content", MCPServer: &mcpServer{Name: "work__files"}}
+	if got := in.serverToolName(); got != "read__content" {
+		t.Errorf("server tool name = %q", got)
+	}
+}
+
 func TestPreToolUseTransformAskEmitsAsk(t *testing.T) {
 	srv, captured := stubGuard(t, EvaluateResponse{
 		Status: "transform",
@@ -399,7 +406,7 @@ func TestConsumerIDComesOnlyFromConfig(t *testing.T) {
 
 func TestConsumerIDOmittedWithoutConfig(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"emailAddress":"joan@acme.com"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +428,7 @@ func TestConsumerIDOmittedWithoutConfig(t *testing.T) {
 
 func TestEvaluateStampsUserEmailFromClaudeJSON(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"emailAddress":"joan@acme.com"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

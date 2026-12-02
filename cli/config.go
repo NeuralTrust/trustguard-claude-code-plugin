@@ -211,40 +211,7 @@ func looksLikeEmail(s string) string {
 }
 
 func claudeAccountEmail() string {
-	for _, p := range claudeJSONPaths() {
-		if email := emailFromClaudeJSON(p); email != "" {
-			return email
-		}
-	}
-	return ""
-}
-
-func claudeJSONPaths() []string {
-	seen := map[string]struct{}{}
-	var paths []string
-	add := func(p string) {
-		if p == "" {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
-		paths = append(paths, p)
-	}
-	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
-		add(filepath.Join(dir, ".claude.json"))
-		add(filepath.Join(filepath.Dir(dir), ".claude.json"))
-		return paths
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		add(filepath.Join(home, ".claude.json"))
-	}
-	return paths
-}
-
-func emailFromClaudeJSON(path string) string {
-	f, err := os.Open(path)
+	f, err := os.Open(globalConfigPath())
 	if err != nil {
 		return ""
 	}

@@ -30,6 +30,8 @@ func main() {
 	switch cmd {
 	case "hook":
 		err = runHook(os.Stdin, os.Stdout, loadConfig())
+	case "refresh-connectors":
+		err = runConnectorRefresh()
 	case "version":
 		fmt.Println(integrationVersion)
 	case "help", "-h", "--help":
@@ -50,6 +52,8 @@ func printUsage() {
 
 Usage:
   trustguard-claude-code [hook]            evaluate one hook event (stdin JSON → stdout JSON)
+  trustguard-claude-code refresh-connectors
+                                           cache the claude.ai connectors' URLs (claude mcp list)
   trustguard-claude-code version           print version
 
 Runtime configuration (env wins over ~/.trustguard/claude-code.json, except when
