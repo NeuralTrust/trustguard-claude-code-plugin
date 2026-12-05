@@ -87,7 +87,28 @@ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command"
 | Secret | Where |
 | --- | --- |
 | TrustGate MCP URL | Org **Connectors** only (all Claude products) |
-| TrustGuard collector `tgk_…` | Kandji / `~/.trustguard/claude-code.json` — **not** Connectors |
+| TrustGuard collector `tgk_…` | Kandji / `~/.trustguard/claude-code.json` — **not** Connectors. Not needed where the TrustSensor agent's broker serves the hook |
+
+## TrustSensor broker (devices with the endpoint agent)
+
+Where the TrustSensor endpoint agent runs, the hook evaluates through its
+local broker (`/var/run/trustsensor/broker.sock` on macOS,
+`/run/trustsensor/broker.sock` on Linux, `\\.\pipe\TrustSensor.Broker` on
+Windows) before anything else. The agent authenticates the device to
+TrustGuard with a token TrustLens issues, and states who ran the hook (the
+MDM email of the OS account), so the device needs no `tgk_…` key. The broker
+evaluates for the team's Claude Code hook integration.
+
+| The broker | The hook |
+| --- | --- |
+| Serves the hook | Uses TrustGuard's answer; a TrustGuard error applies `fail_mode` |
+| Is absent, or answers `not_configured` | Evaluates with `api_key` as before; without one, allows |
+| Answers `unavailable` | Applies `fail_mode` (it does not fall back to the key) |
+
+The hook uses the socket only if root owns it and its directory; on Windows,
+only a pipe the system owns. `"broker": "off"` (or `TRUSTGUARD_BROKER=off`)
+always uses the key. A `broker` setting in the managed file locks it, as
+`api_key` does. Agent side: TrustSensor `docs/broker.md`.
 
 ## Dogfood / single machine (not org)
 
