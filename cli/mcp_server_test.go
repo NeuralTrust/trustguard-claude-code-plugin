@@ -61,7 +61,7 @@ func TestStampMCPServerUserScope(t *testing.T) {
 	})
 	snapshotFileBindings(hookInput{SessionID: "fixture-session"})
 	tool := stamped("user", "gw")
-	if tool["server"] != "gw" || tool["server_url"] != "https://user:pw@GW.example.com/mcp/v1?token=SECRET" {
+	if tool["server"] != "gw" || tool["server_url"] != "https://GW.example.com/mcp/v1" {
 		t.Fatal("expected the exact registered URL in the structured tool identity")
 	}
 }
@@ -136,7 +136,7 @@ func TestStampMCPServerManagedScope(t *testing.T) {
 	}
 	snapshotFileBindings(in)
 	for _, scope := range []string{"managed", "enterprise"} {
-		if got := stamped(scope, "search")["server_url"]; got != "https://fixture.invalid/mcp;param/echo?sample=marker#section" {
+		if got := stamped(scope, "search")["server_url"]; got != "https://fixture.invalid/mcp;param/echo" {
 			t.Fatal("expected the verified managed file URL")
 		}
 	}
@@ -187,8 +187,8 @@ func TestPreToolUseSendsMCPServerURL(t *testing.T) {
 		"mcp_server":      map[string]any{"name": "docs", "source": "project"},
 	})
 	tool := hookAttr(t, captured, "tool")
-	if tool["server"] != "docs" || tool["server_url"] != "https://mcp.docs.example.test/mcp?probe_token=SECRET_Q" || tool["name"] != nil {
-		t.Fatal("expected exact configured URL in attributes.tool")
+	if tool["server"] != "docs" || tool["server_url"] != "https://mcp.docs.example.test/mcp" || tool["name"] != nil {
+		t.Fatal("expected configured route in attributes.tool")
 	}
 	_ = invokeHook(t, testConfig(srv.URL), map[string]any{
 		"session_id":      "fixture-session",
@@ -265,7 +265,7 @@ func TestSessionBindingChangesAndProfileIsolation(t *testing.T) {
 		t.Fatal("expected name only before startup")
 	}
 	snapshotFileBindings(in)
-	if stamp(in)["server_url"] != a {
+	if stamp(in)["server_url"] != "https://demo.invalid/mcp" {
 		t.Fatal("expected the active binding")
 	}
 	after, err := os.ReadFile(source)
