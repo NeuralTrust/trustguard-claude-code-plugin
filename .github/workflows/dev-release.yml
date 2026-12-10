@@ -1,0 +1,163 @@
+# Publish a dev build of trustguard-claude-code for the Kandji dev pilot.
+#
+# Every merge to main, and a manual run, makes dev build X.Y.Z-dev.N. X.Y.Z is
+# the next stable version; N counts its dev builds from 1, so after the 0.1.27
+# release the next one is 0.1.28-dev.1. Each build is:
+#   - a commit on top of main with that version, its pinned checksums and the
+#     marketplace name neuraltrust-dev, tagged vX.Y.Z-dev.N;
+#   - a GitHub pre-release on that tag with the binaries, SHA256SUMS, and
+#     SHA256SUMS.sig signed with DEV_SIGNING_KEY;
+#   - the `dev` branch moved to that commit.
+# Pilot Macs get the plugin (hooks) from the `dev` branch through Claude Code,
+# as stable Macs get it from main, and the binary from the newest pre-release
+# through the dev Kandji item (its scripts live in Kandji, not in this repo).
+#
+# main, stable pins, the release branch and GitHub's Latest release do not
+# change. Skipped: merges that only touch docs or CI, the merge of a release PR
+# (the Release workflow publishes that one), and a run that starts after main
+# has moved on (the newer run builds it).
+#
+# Setup: a `dev-release` environment limited to the main branch, holding the
+# secret DEV_SIGNING_KEY (PEM private key).
+#
+# Manual run: Actions -> Dev release -> Run workflow (main).
+
+name: Dev release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.github/**'
+  workflow_dispatch:
+
+concurrency:
+  group: dev-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Same toolchain pin as the Release workflow.
+  GO_VERSION: '1.26.5'
+  GOTOOLCHAIN: local
+
+jobs:
+  publish:
+    name: Build and publish a dev pre-release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Holds DEV_SIGNING_KEY; limited to main so no other branch can sign.
+    environment: dev-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Pick the version
+        id: plan
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          plan="$(python3 scripts/release.py plan)"
+          mode="$(sed -n 's/^mode=//p' <<<"$plan")"
+          next="$(sed -n 's/^version=//p' <<<"$plan")"
+          if [ "$mode" != prepare ]; then
+            echo "::notice::main carries a stable release for the Release workflow to publish; no dev build"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on since ${GITHUB_SHA}; the newer run builds it"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The next number among this version's dev builds: -dev.1, -dev.2, ...
+          last="$(git tag -l "v${next}-dev.*" | awk -F'-dev.' '{print $2}' | sort -n | tail -1)"
+          version="${next}-dev.$(( ${last:-0} + 1 ))"
+          echo "dev build ${version}"
+          { echo "build=true"; echo "version=${version}"; } >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        if: steps.plan.outputs.build == 'true'
+        run: go test -race ./cli/
+
+      - name: Build
+        if: steps.plan.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release.py set-version "$VERSION"
+          scripts/build-dist.sh "$VERSION"
+          python3 scripts/release.py pin "$VERSION"
+
+      - name: Commit the dev build
+        if: steps.plan.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          jq '.name = "neuraltrust-dev"' .claude-plugin/marketplace.json > "$RUNNER_TEMP/marketplace.json"
+          mv "$RUNNER_TEMP/marketplace.json" .claude-plugin/marketplace.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- \
+            .claude-plugin/marketplace.json \
+            trustguard/.claude-plugin/plugin.json \
+            cli/main.go \
+            trustguard/hooks/trustguard-hook.sh \
+            trustguard/hooks/trustguard-hook.ps1
+          git --no-pager diff --cached --stat
+          git commit -q -m "chore(dev): ${VERSION}" -m "Dev build of ${GITHUB_SHA}."
+          git tag "v${VERSION}"
+
+      - name: Sign the checksums
+        if: steps.plan.outputs.build == 'true'
+        env:
+          DEV_SIGNING_KEY: ${{ secrets.DEV_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEV_SIGNING_KEY" ]; then
+            echo "::error::Secret DEV_SIGNING_KEY is missing from the dev-release environment"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$DEV_SIGNING_KEY" > "$RUNNER_TEMP/dev-signing.pem"
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/dev-signing.pem" -out dist/SHA256SUMS.sig dist/SHA256SUMS
+          rm -f "$RUNNER_TEMP/dev-signing.pem"
+
+      - name: Publish the pre-release and move dev
+        if: steps.plan.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          # Pushes the dev commit with its tag.
+          git push origin "refs/tags/${TAG}"
+          notes="Dev build of \`${GITHUB_SHA}\` for the Kandji dev pilot. Not a stable release. The plugin files are this tag's commit, also on the \`dev\` branch (marketplace \`neuraltrust-dev\`)."
+          gh release create "$TAG" dist/* \
+            --verify-tag \
+            --prerelease \
+            --latest=false \
+            --title "trustguard-claude-code ${VERSION}" \
+            --notes "$notes"
+          # Move dev only after its binaries are published, and only if no newer
+          # merge has landed meanwhile (that run moves it instead).
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]; then
+            git push --force origin HEAD:refs/heads/dev
+          else
+            echo "::notice::main has moved on since ${GITHUB_SHA}; leaving dev to the newer run"
+          fi
+          echo "$notes" >> "$GITHUB_STEP_SUMMARY"
