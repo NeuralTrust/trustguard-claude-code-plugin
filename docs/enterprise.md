@@ -105,6 +105,11 @@ Only for **Claude Code lifecycle hooks** (firewall). Not used by org MCP.
 }
 ```
 
+On devices with the TrustSensor endpoint agent, the hook evaluates through
+the agent's broker and the key is a fallback only; a fleet where every device
+runs the agent can ship `{"broker": "auto", "fail_mode": "closed"}` without a
+key (README, "TrustSensor broker").
+
 ## Org checklist
 
 - [ ] TrustGate Connect: public (or allowlisted) MCP URL
