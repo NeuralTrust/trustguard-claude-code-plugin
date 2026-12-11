@@ -97,7 +97,8 @@ local broker (`/var/run/trustsensor/broker.sock` on macOS,
 Windows) before anything else. The agent authenticates the device to
 TrustGuard with a token TrustLens issues, and states who ran the hook (the
 MDM email of the OS account), so the device needs no `tgk_…` key. The broker
-evaluates for the team's Claude Code hook integration.
+evaluates in the team's Claude Code integration, the one a `tgk_…` key
+would belong to.
 
 | The broker | The hook |
 | --- | --- |
