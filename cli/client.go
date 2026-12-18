@@ -19,6 +19,7 @@ const brokerHook = "claude_code"
 // EvaluateRequest is the wire body for POST /v1/evaluate. A collector API key
 // binds the collector server-side, so no gateway_id/collector_key is sent.
 type EvaluateRequest struct {
+	Assets     map[string]any `json:"assets,omitempty"`
 	Payload    map[string]any `json:"payload"`
 	Direction  string         `json:"direction"`
 	Protocol   string         `json:"protocol"`
@@ -29,6 +30,8 @@ type EvaluateRequest struct {
 
 // EvaluateResponse mirrors TrustGuard's findings envelope (docs/api/findings.md).
 type EvaluateResponse struct {
+	ConsentID          string         `json:"consent_id"`
+	ConsentURL         string         `json:"consent_url"`
 	Status             string         `json:"status"`
 	Findings           []Finding      `json:"findings"`
 	TraceID            string         `json:"trace_id"`
@@ -87,7 +90,7 @@ func (c *guardClient) Evaluate(ctx context.Context, req EvaluateRequest) (*Evalu
 	if err != nil {
 		return nil, fmt.Errorf("encode evaluate request: %w", err)
 	}
-	if c.broker != "" {
+	if c.broker != "" && req.Assets == nil {
 		res, err := viaBroker(ctx, c.broker, raw)
 		if !errors.Is(err, errNoBroker) {
 			return res, err
@@ -96,14 +99,28 @@ func (c *guardClient) Evaluate(ctx context.Context, req EvaluateRequest) (*Evalu
 	if c.apiKey == "" {
 		return nil, errNoKey
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/evaluate", bytes.NewReader(raw))
+	endpoint := "/v1/evaluate"
+	client := c.http
+	if req.Assets != nil {
+		endpoint = "/v2/evaluate"
+		noRedirect := *c.http
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &noRedirect
+		if !secureConsentEndpoint(c.baseURL) {
+			return nil, errors.New("invalid verified consent data endpoint")
+		}
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("build evaluate request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if req.Assets != nil {
+		httpReq.Header.Set("X-TrustGuard-Verified-Consent", "1")
+	}
 
-	res, err := c.http.Do(httpReq)
+	res, err := client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("call trustguard: %w", err)
 	}

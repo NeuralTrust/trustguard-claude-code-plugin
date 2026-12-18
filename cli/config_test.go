@@ -24,10 +24,10 @@ func TestManagedModeLocksKeyFields(t *testing.T) {
 	dir := t.TempDir()
 	system := filepath.Join(dir, "system.json")
 	user := filepath.Join(dir, "user.json")
-	if err := os.WriteFile(system, []byte(`{"api_key":"tgk_managed","data_url":"https://managed.example","fail_mode":"closed"}`), 0o600); err != nil {
+	if err := os.WriteFile(system, []byte(`{"api_key":"tgk_managed","data_url":"https://managed.example","fail_mode":"closed","consent":{"mcp_server":"qa","mcp_url":"https://mcp.example/mcp","token_file":"/managed/token"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(user, []byte(`{"api_key":"tgk_user","data_url":"https://user.example","fail_mode":"open","timeout_ms":1234}`), 0o600); err != nil {
+	if err := os.WriteFile(user, []byte(`{"api_key":"tgk_user","data_url":"https://user.example","fail_mode":"open","timeout_ms":1234,"consent":{"mcp_server":"other","mcp_url":"https://other.example/mcp","token_file":"/user/token"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -46,6 +46,9 @@ func TestManagedModeLocksKeyFields(t *testing.T) {
 	}
 	if cfg.TimeoutMS != 1234 {
 		t.Fatalf("soft pref timeout_ms not applied, got %d", cfg.TimeoutMS)
+	}
+	if cfg.Consent == nil || *cfg.Consent != (ConsentConfig{MCPServer: "qa", MCPURL: "https://mcp.example/mcp", TokenFile: "/managed/token"}) {
+		t.Fatal("managed consent binding was overridden")
 	}
 }
 
