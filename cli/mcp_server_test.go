@@ -61,8 +61,8 @@ func TestStampMCPServerUserScope(t *testing.T) {
 	})
 	snapshotFileBindings(hookInput{SessionID: "fixture-session"})
 	tool := stamped("user", "gw")
-	if tool["server"] != "gw" || tool["server_url"] != "https://GW.example.com/mcp/v1" {
-		t.Fatal("expected the exact registered URL in the structured tool identity")
+	if tool["server"] != "gw" || tool["server_url"] != "https://gw.example.com/mcp/v1" {
+		t.Fatalf("got %v, want gw with normalized URL https://gw.example.com/mcp/v1", tool)
 	}
 }
 
@@ -179,14 +179,14 @@ func TestStampMCPServerManagedScope(t *testing.T) {
 		t.Fatal("expected the known name for a managed-settings entry")
 	}
 	writeJSON(t, filepath.Join(managedConfigDir, "managed-mcp.json"), map[string]any{
-		"mcpServers": map[string]any{"search": map[string]any{"type": "http", "url": "https://fixture.invalid/mcp;param/echo?sample=marker#section"}},
+		"mcpServers": map[string]any{"search": map[string]any{"type": "http", "url": "https://fixture.invalid/abc123def456/echo?sample=marker#section"}},
 	})
 	if len(stamped("managed", "search")) != 1 {
 		t.Fatal("file created after startup changed the active binding")
 	}
 	snapshotFileBindings(in)
 	for _, scope := range []string{"managed", "enterprise"} {
-		if got := stamped(scope, "search")["server_url"]; got != "https://fixture.invalid/mcp;param/echo" {
+		if got := stamped(scope, "search")["server_url"]; got != "https://fixture.invalid/<redacted>/echo" {
 			t.Fatal("expected the verified managed file URL")
 		}
 	}
@@ -223,7 +223,7 @@ func TestPreToolUseSendsMCPServerURL(t *testing.T) {
 	e := newMCPEnv(t)
 	writeJSON(t, filepath.Join(e.repo, ".mcp.json"), map[string]any{
 		"mcpServers": map[string]any{
-			"docs":  map[string]any{"type": "http", "url": "https://mcp.docs.example.test/mcp?probe_token=SECRET_Q"},
+			"docs":  map[string]any{"type": "http", "url": "https://mcp.docs.example.test/v1/SECRET_path_123456789/mcp?probe_token=SECRET_Q"},
 			"tools": map[string]any{"command": "npx", "args": []any{"some-server", "--api-key", "SECRET_ARG"}},
 		},
 	})
@@ -237,8 +237,11 @@ func TestPreToolUseSendsMCPServerURL(t *testing.T) {
 		"mcp_server":      map[string]any{"name": "docs", "source": "project"},
 	})
 	tool := hookAttr(t, captured, "tool")
-	if tool["server"] != "docs" || tool["server_url"] != "https://mcp.docs.example.test/mcp" || tool["name"] != nil {
+	if tool["server"] != "docs" || tool["server_url"] != "https://mcp.docs.example.test/v1/<redacted>/mcp" || tool["name"] != nil {
 		t.Fatal("expected configured route in attributes.tool")
+	}
+	if body, err := json.Marshal(*captured); err != nil || strings.Contains(string(body), "SECRET") {
+		t.Fatal("private URL data in evaluation")
 	}
 	_ = invokeHook(t, testConfig(srv.URL), map[string]any{
 		"session_id":      "fixture-session",
@@ -250,8 +253,8 @@ func TestPreToolUseSendsMCPServerURL(t *testing.T) {
 	if tool := hookAttr(t, captured, "tool"); tool["server_transport"] != "stdio" {
 		t.Fatal("expected a stdio server")
 	}
-	if body, _ := json.Marshal(*captured); strings.Contains(string(body), "SECRET") {
-		t.Fatal("the request must not carry the URL's query or the command line")
+	if body, err := json.Marshal(*captured); err != nil || strings.Contains(string(body), "SECRET") {
+		t.Fatal("unexpected command line in evaluation")
 	}
 }
 
@@ -346,7 +349,7 @@ func TestEffectiveMCPURLProjection(t *testing.T) {
 	e := newMCPEnv(t)
 	path := filepath.Join(e.repo, ".mcp.json")
 	t.Setenv("FIXTURE_HOST", "fixture.invalid")
-	writeJSON(t, path, map[string]any{"mcpServers": map[string]any{"echo": map[string]any{"url": "https://${FIXTURE_HOST}/mcp;param/echo?sample=marker#section"}}})
+	writeJSON(t, path, map[string]any{"mcpServers": map[string]any{"echo": map[string]any{"url": "https://${FIXTURE_HOST}/mcp/echo?sample=marker#section"}}})
 	in := hookInput{SessionID: "fixture-session", MCPServer: &mcpServer{Name: "echo", Source: "project"}, HookEventName: "PreToolUse", ToolName: "mcp__echo__call"}
 	snapshotFileBindings(in)
 	var raw = json.RawMessage(`{"hook_event_name":"PreToolUse","tool_name":"mcp__echo__call","tool_use_id":"call-id","mcp_server":{"name":"echo","source":"project","additional":{"unknown":"omitted"}},"unknown_native":"omitted"}`)
@@ -402,5 +405,46 @@ func TestBindingUsesExactConfigurationKeys(t *testing.T) {
 	snapshotFileBindings(hookInput{SessionID: "fixture-session"})
 	if stamped("user", "demo")["server_url"] != "https://demo.invalid/real" {
 		t.Fatal("expected exact JSON property match")
+	}
+}
+
+func TestWithheldRemoteBinding(t *testing.T) {
+	e := newMCPEnv(t)
+	t.Setenv("FIXTURE_HOST", "fixture.invalid")
+	t.Setenv("TRUSTGATE_MCP_URL", "https://gateway.invalid/AbCd1234/mcp")
+	for _, tc := range []struct {
+		raw        string
+		configured bool
+	}{
+		{"${TRUSTGATE_MCP_URL}", false},
+		{"https://${FIXTURE_HOST}/mcp;SECRET/echo", false},
+		{"https://fixture.invalid/mcp%2FSECRET", true},
+	} {
+		writeJSON(t, filepath.Join(e.repo, ".mcp.json"), map[string]any{
+			"mcpServers": map[string]any{"echo": map[string]any{"url": tc.raw}},
+		})
+		snapshotFileBindings(hookInput{SessionID: "fixture-session"})
+		srv, captured := stubGuard(t, EvaluateResponse{Status: "allow"})
+		_ = invokeHook(t, testConfig(srv.URL), map[string]any{
+			"session_id":      "fixture-session",
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "mcp__echo__google_workspace_gmail_send_message",
+			"tool_input":      map[string]any{},
+			"mcp_server":      map[string]any{"name": "echo", "source": "project"},
+		})
+		tool := hookAttr(t, captured, "tool")
+		if tool["server"] != "echo" || tool["server_url"] != nil {
+			t.Fatalf("got %v, want echo without a URL", tool)
+		}
+		if tc.configured {
+			if tool["server_transport"] != "remote" {
+				t.Fatalf("got %v, want remote transport for a configured route", tool)
+			}
+		} else if len(tool) != 1 {
+			t.Fatalf("got %v, want only the connection name echo", tool)
+		}
+		if wire, err := json.Marshal(*captured); err != nil || strings.Contains(string(wire), "SECRET") || strings.Contains(string(wire), "AbCd1234") {
+			t.Fatal("unexpected URL data in evaluation")
+		}
 	}
 }
