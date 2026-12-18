@@ -66,6 +66,56 @@ func TestStampMCPServerUserScope(t *testing.T) {
 	}
 }
 
+func TestConsentDeniesProtectedToolWithoutVerifiedMCPURL(t *testing.T) {
+	e := newMCPEnv(t)
+	const expectedURL = "https://gateway.example.test/mcp"
+	writeJSON(t, filepath.Join(e.home, ".claude.json"), map[string]any{
+		"mcpServers": map[string]any{
+			"qa":    map[string]string{"type": "http", "url": expectedURL},
+			"other": map[string]string{"type": "http", "url": "https://other.example.test/mcp"},
+		},
+	})
+	srv, captured := stubGuard(t, EvaluateResponse{Status: "allow"})
+	cfg := testConfig(srv.URL)
+	cfg.Consent = &ConsentConfig{MCPServer: "qa", MCPURL: expectedURL}
+	for _, tt := range []struct {
+		name   string
+		tool   string
+		server *mcpServer
+		events map[string]bool
+	}{
+		{name: "missing snapshot", tool: "mcp__qa__echo", server: &mcpServer{Name: "qa", Source: "user"}},
+		{name: "missing metadata", tool: "mcp__qa__echo"},
+		{name: "direction preference cannot skip consent", tool: "mcp__qa__echo", events: map[string]bool{"PreToolUse": false}},
+		{name: "resolved endpoint belongs to another connection", tool: "mcp__qa__echo", server: &mcpServer{Name: "other", Source: "user"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.server != nil && tt.server.Name == "other" {
+				snapshotFileBindings(hookInput{SessionID: tt.name})
+			}
+			cfg.Events = tt.events
+			result := decideEvent(cfg, hookInput{
+				HookEventName: "PreToolUse", SessionID: tt.name, ToolName: tt.tool, MCPServer: tt.server,
+			}, nil)
+			output := result.HookSpecificOutput
+			if output == nil || output.PermissionDecision != permissionDeny ||
+				output.PermissionDecisionReason != "TrustGuard could not verify the configured MCP connection" {
+				t.Fatalf("expected binding denial, got %+v", output)
+			}
+			if len(*captured) != 0 {
+				t.Fatal("a rejected binding should not evaluate through the legacy endpoint")
+			}
+		})
+	}
+
+	cfg.Events = nil
+	result := decideEvent(cfg, hookInput{HookEventName: "PreToolUse", ToolName: "mcp__other__echo",
+		MCPServer: &mcpServer{Name: "other", Source: "user"}}, nil)
+	if result.HookSpecificOutput != nil && result.HookSpecificOutput.PermissionDecision == permissionDeny || len(*captured) == 0 {
+		t.Fatal("an unrelated tool should use its existing evaluation path")
+	}
+}
+
 func TestStampMCPServerLocalScopeIsKeyedByGitRoot(t *testing.T) {
 	e := newMCPEnv(t)
 	writeJSON(t, filepath.Join(e.home, ".claude.json"), map[string]any{

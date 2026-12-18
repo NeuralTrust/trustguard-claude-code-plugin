@@ -46,12 +46,20 @@ type Config struct {
 	// always evaluates with api_key.
 	Broker string `json:"broker"`
 	// BrokerEndpoint replaces the broker's socket (or pipe) path; for tests.
-	BrokerEndpoint string `json:"broker_endpoint"`
+	BrokerEndpoint string         `json:"broker_endpoint"`
+	Consent        *ConsentConfig `json:"consent,omitempty"`
 
 	// managed is set when the MDM system file shipped an org API key or a
-	// broker setting. Locked fields then refuse user-file and env overrides so
+	// broker or consent setting. Locked fields then refuse user-file and env overrides so
 	// a developer cannot disable or redirect the org firewall.
 	managed bool
+}
+
+// ConsentConfig binds verified consent to a Claude Code MCP connection.
+type ConsentConfig struct {
+	MCPServer string `json:"mcp_server"`
+	MCPURL    string `json:"mcp_url"`
+	TokenFile string `json:"token_file"`
 }
 
 const (
@@ -94,16 +102,16 @@ func systemConfigPath() string {
 
 // loadConfig layers configuration for two deployment modes:
 //
-//   - Managed (enterprise): the MDM system file carries an api_key. That key,
-//     its data_url and fail_mode are locked — user file and env cannot replace
-//     them. Soft prefs (timeout, transform_action, events, consumer_id) still
+//   - Managed (enterprise): the MDM system file carries a key, broker or consent
+//     configuration. The user file and env cannot replace them or their endpoint.
+//     Soft prefs (timeout, transform_action, events, consumer_id) still
 //     layer normally.
 //   - Local / BYO: no managed key. User file then env win, as before.
 func loadConfig() Config {
 	cfg := Config{}
 	if raw, err := os.ReadFile(systemConfigPath()); err == nil {
 		_ = json.Unmarshal(raw, &cfg)
-		if strings.TrimSpace(cfg.APIKey) != "" || strings.TrimSpace(cfg.Broker) != "" {
+		if strings.TrimSpace(cfg.APIKey) != "" || strings.TrimSpace(cfg.Broker) != "" || cfg.Consent != nil {
 			cfg.managed = true
 		}
 	}
@@ -121,6 +129,9 @@ func loadConfig() Config {
 }
 
 func applyOverlay(cfg *Config, overlay Config) {
+	if overlay.Consent != nil && !cfg.managed {
+		cfg.Consent = overlay.Consent
+	}
 	if overlay.DataURL != "" && !cfg.managed {
 		cfg.DataURL = overlay.DataURL
 	}

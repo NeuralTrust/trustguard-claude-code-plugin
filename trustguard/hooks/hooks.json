@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trustguard-hook.sh\"",
-            "timeout": 30
+            "timeout": 140
           }
         ]
       }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -99,18 +100,54 @@ func runHook(stdin io.Reader, stdout io.Writer, cfg Config) error {
 }
 
 func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput {
-	if !cfg.eventEnabled(in.HookEventName) {
+	enabled := cfg.eventEnabled(in.HookEventName)
+	checkConsent := cfg.Consent != nil && in.HookEventName == "PreToolUse"
+	if !enabled && !checkConsent {
 		return allowOutput(in)
 	}
 
 	req, ok := buildEvaluateRequest(cfg, in, hookAttrs)
-	if !ok {
+	tool, _ := req.Attributes["tool"].(map[string]any)
+	serverURL, _ := tool["server_url"].(string)
+	verified := checkConsent && cfg.Consent.matchesTool(in, serverURL)
+	if verified && (!ok || !cfg.Consent.hasBoundEndpoint(in, serverURL)) {
+		return toHookOutput(in, verdict{permission: permissionDeny, userMessage: "TrustGuard could not verify the configured MCP connection"})
+	}
+	if !verified && (!enabled || !ok) {
 		return allowOutput(in)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout())
 	defer cancel()
+	var token string
+	if verified {
+		var err error
+		token, err = personalToken(cfg.Consent.TokenFile)
+		if err != nil {
+			return toHookOutput(in, verdict{permission: permissionDeny, userMessage: "TrustGuard could not load your tool consent identity"})
+		}
+		req.Assets = map[string]any{"user": map[string]string{"token": token}}
+		req.ConsumerID = ""
+		delete(req.Attributes, "user")
+		if len(in.ToolInput) > 0 {
+			req.Payload["params"].(map[string]any)["arguments"] = in.ToolInput
+		}
+	}
 	res, err := newGuardClient(cfg).Evaluate(ctx, req)
+	if verified && err != nil {
+		return toHookOutput(in, verdict{permission: permissionDeny, userMessage: "TrustGuard could not verify this tool call"})
+	}
+	if verified && err == nil && res.Status == "ask" && res.ConsentID == "" {
+		return toHookOutput(in, verdict{permission: permissionDeny, userMessage: "TrustGuard did not issue a tool approval request"})
+	}
+	if err == nil && res.ConsentID != "" {
+		wait, cancelWait := context.WithTimeout(context.Background(), 110*time.Second)
+		defer cancelWait()
+		if !verified || awaitConsent(wait, cfg.DataURL, token, res, openConsentPage) != nil {
+			return toHookOutput(in, verdict{permission: permissionDeny, userMessage: "TrustGuard did not receive tool consent"})
+		}
+		return allowOutput(in)
+	}
 	if errors.Is(err, errNoKey) {
 		logf("TRUSTGUARD_API_KEY missing and no TrustSensor broker; allowing %s without evaluation", in.HookEventName)
 		return allowOutput(in)
