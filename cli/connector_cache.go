@@ -25,7 +25,7 @@ type connectorCache struct {
 	Version     int               `json:"version"`
 	Account     string            `json:"account"`
 	RefreshedAt time.Time         `json:"refreshed_at"`
-	Connectors  map[string]string `json:"connectors"` // "claude.ai Gmail" -> scheme://host[:port]/path
+	Connectors  map[string]string `json:"connectors"` // Connector name to sanitized address, or "" when withheld.
 }
 
 var (

@@ -250,8 +250,9 @@ func TestConnectorCacheProjectsOldAndNewWrites(t *testing.T) {
 	e := newMCPEnv(t)
 	account := withAccount(t, e)
 	cache := connectorCache{Account: account, RefreshedAt: time.Now(), Connectors: map[string]string{
-		"claude.ai echo": "https://user:marker@fixture.invalid/mcp;param/echo?q=marker#section",
-		"claude.ai demo": "https://fixture.invalid/mcp/opaque-marker",
+		"claude.ai echo":   "https://user:marker@fixture.invalid/mcp/echo?q=marker#section",
+		"claude.ai demo":   "https://fixture.invalid/mcp/opaque-marker",
+		"claude.ai matrix": "https://fixture.invalid/mcp;param/matrix",
 	}}
 	path := connectorCachePath(account)
 	if err := prepareCacheDir(filepath.Dir(path)); err != nil {
@@ -259,7 +260,7 @@ func TestConnectorCacheProjectsOldAndNewWrites(t *testing.T) {
 	}
 	writeJSON(t, path, cache)
 	c, ok := loadConnectorCache(account)
-	if !ok || c.Connectors["claude.ai echo"] != "https://fixture.invalid/mcp/echo" || c.Connectors["claude.ai demo"] != "" {
+	if !ok || c.Connectors["claude.ai echo"] != "https://fixture.invalid/mcp/echo" || c.Connectors["claude.ai demo"] != "" || c.Connectors["claude.ai matrix"] != "" {
 		t.Fatal("legacy projection failed")
 	}
 	check := func() {
@@ -393,5 +394,34 @@ func TestCacheFallsBackFromSharedPluginData(t *testing.T) {
 	t.Setenv("TRUSTGUARD_CLAUDE_CODE_CACHE_DIR", "relative-path")
 	if connectorCacheDir() != "" {
 		t.Fatal("relative override unexpectedly selected a directory")
+	}
+}
+
+func TestWithheldConnectorKeepsNameAcrossCacheRefresh(t *testing.T) {
+	e := newMCPEnv(t)
+	account := withAccount(t, e)
+	snapshotFileBindings(hookInput{SessionID: "fixture-session"})
+	const name = "claude.ai TrustGate"
+	checkName := func() {
+		t.Helper()
+		if got := stamped("claudeai", name); len(got) != 1 || got["server"] != name {
+			t.Fatalf("got %v, want only the connection name %q", got, name)
+		}
+	}
+	checkName()
+	for _, raw := range []string{
+		"https://gateway.invalid/AbCd1234/mcp",
+		"https://fixture.test" + strings.Repeat("/mcp", 119) + "/stream",
+	} {
+		connectors := parseConnectorList(name + ": " + raw + " (HTTP) - ✔ Connected")
+		if addr, ok := connectors[name]; !ok || addr != "" {
+			t.Fatalf("got %v, want %q with a withheld address", connectors, name)
+		}
+		for _, at := range []time.Time{time.Now(), time.Now().Add(-2 * cacheRetention)} {
+			if err := storeConnectorCache(connectorCache{Account: account, RefreshedAt: at, Connectors: connectors}); err != nil {
+				t.Fatal(err)
+			}
+			checkName()
+		}
 	}
 }

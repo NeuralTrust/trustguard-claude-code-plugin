@@ -15,6 +15,26 @@ hooks: local binary → TrustGuard `POST /v1/evaluate`.
 > path. This plugin is for teams **without** org-level Inference Hooks (or in
 > addition to them, with `source.application=claude-code-plugin` gates).
 
+## MCP connection metadata
+
+For remote MCP calls, the hook sends the connection name and, when available,
+a sanitized URL to TrustGuard. It removes credentials, queries and fragments,
+lowercases the hostname, redacts sensitive path segments and limits the
+result to 500 bytes. URLs from environment variables and the claude.ai
+connector cache also pass stricter path checks. If these checks withhold the URL, the hook
+sends only the connection name. A literal configured route that cannot be
+redacted safely sends `server_transport: "remote"` without a URL. Local
+stdio connections keep their transport label. These checks leave the MCP
+connection unchanged.
+
+## TrustGuard compatibility
+
+Matching redacted catalog paths requires the first TrustGuard release with
+redacted path support or later. TrustGuard v1.13.1 and earlier predate this
+support. For self-hosted deployments, upgrade TrustGuard or its Helm chart
+before enabling this plugin update. Check the plugin release notes for the
+minimum compatible server and chart versions.
+
 ## Org-wide install (managed) — primary path
 
 | Piece | Surfaces | How |

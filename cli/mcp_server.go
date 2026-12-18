@@ -85,9 +85,7 @@ func stampMCPServer(attrs map[string]any, in hookInput) {
 	}
 	if binding.url != "" {
 		if binding.literal {
-			if u := placementURL(binding.url); u != "" {
-				tool["server_url"] = u
-			}
+			stampPlacementURL(tool, binding.url)
 		} else if u := serverURL(binding.url, server.Name, in.serverToolName()); u != "" {
 			tool["server_url"] = u
 		}
