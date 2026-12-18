@@ -42,7 +42,7 @@ permissions:
 
 env:
   # Same toolchain pin as the Release workflow.
-  GO_VERSION: '1.26.5'
+  GO_VERSION: '1.26.12'
   GOTOOLCHAIN: local
 
 jobs:
