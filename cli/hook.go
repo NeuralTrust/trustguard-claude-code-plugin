@@ -171,6 +171,7 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 		},
 	}
 	stampUserEmail(base.Attributes, claudeAccountEmail())
+	stampRemoteSession(base.Attributes)
 
 	switch in.HookEventName {
 	case "UserPromptSubmit":
@@ -462,6 +463,25 @@ func stampUserEmail(attrs map[string]any, email string) {
 		return
 	}
 	attrs["user"] = map[string]any{"email": email}
+}
+
+// stampRemoteSession marks events from Claude Code on the web, where the
+// session runs in a cloud container and not on the member's computer:
+// attributes.claude_code.remote, and the cloud session's id when Claude Code
+// sets it.
+func stampRemoteSession(attrs map[string]any) {
+	if os.Getenv("CLAUDE_CODE_REMOTE") != "true" {
+		return
+	}
+	cc, _ := attrs["claude_code"].(map[string]any)
+	if cc == nil {
+		cc = map[string]any{}
+		attrs["claude_code"] = cc
+	}
+	cc["remote"] = true
+	if id := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID")); id != "" {
+		cc["remote_session_id"] = id
+	}
 }
 
 func stampToolName(attrs map[string]any, toolName string) {

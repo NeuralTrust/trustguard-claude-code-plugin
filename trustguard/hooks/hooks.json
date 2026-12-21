@@ -14,12 +14,11 @@
     ],
     "SessionStart": [
       {
-        "matcher": "startup",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trustguard-hook.sh\"",
-            "timeout": 30
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trustguard-hook.sh\" --install-now",
+            "timeout": 60
           }
         ]
       }
