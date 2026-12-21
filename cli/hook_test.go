@@ -549,3 +549,35 @@ func hookAttr(t *testing.T, captured *map[string]any, key string) map[string]any
 	}
 	return nested
 }
+
+func TestUserPromptSubmitTransformSaysPromptIsNotMasked(t *testing.T) {
+	for _, tc := range []struct {
+		action, decision, want string
+	}{
+		{"ask", "", "sent to the model unchanged"},
+		{"allow", "", "sent to the model unchanged"},
+		{"deny", "block", "The prompt was blocked"},
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
+		cfg := testConfig(srv.URL)
+		cfg.TransformAction = tc.action
+		out := invokeHook(t, cfg, map[string]any{
+			"hook_event_name": "UserPromptSubmit",
+			"prompt":          "my key is sk-test",
+			"session_id":      "thr_1",
+		})
+		if out.Decision != tc.decision {
+			t.Fatalf("%s: decision = %q, want %q", tc.action, out.Decision, tc.decision)
+		}
+		msg := out.Reason
+		if tc.decision == "" {
+			if out.SystemMessage == "" || out.HookSpecificOutput == nil {
+				t.Fatalf("%s: expected a warning, got %+v", tc.action, out)
+			}
+			msg = out.SystemMessage
+		}
+		if !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: message %q does not contain %q", tc.action, msg, tc.want)
+		}
+	}
+}
