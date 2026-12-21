@@ -351,6 +351,15 @@ func allowOutput(in hookInput) hookOutput {
 func toHookOutput(in hookInput, v verdict) hookOutput {
 	switch in.HookEventName {
 	case "UserPromptSubmit":
+		// Claude Code cannot rewrite a submitted prompt, so a masked prompt is
+		// either blocked or sent as typed: say which.
+		if v.fromTransform {
+			if v.permission == permissionDeny {
+				v.userMessage += ". The prompt was blocked by policy: Claude Code cannot mask prompts"
+			} else {
+				v.userMessage += ". Claude Code cannot mask a prompt, so it was sent to the model unchanged"
+			}
+		}
 		if v.permission == permissionDeny {
 			return hookOutput{
 				Decision: "block",
