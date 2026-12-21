@@ -355,7 +355,7 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 		// either blocked or sent as typed: say which.
 		if v.fromTransform {
 			if v.permission == permissionDeny {
-				v.userMessage += ". The prompt was blocked: Claude Code cannot mask it"
+				v.userMessage += ". The prompt was blocked by policy: Claude Code cannot mask prompts"
 			} else {
 				v.userMessage += ". Claude Code cannot mask a prompt, so it was sent to the model unchanged"
 			}

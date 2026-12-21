@@ -556,7 +556,7 @@ func TestUserPromptSubmitTransformSaysPromptIsNotMasked(t *testing.T) {
 	}{
 		{"ask", "", "sent to the model unchanged"},
 		{"allow", "", "sent to the model unchanged"},
-		{"deny", "block", "The prompt was blocked"},
+		{"deny", "block", "The prompt was blocked by policy"},
 	} {
 		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
 		cfg := testConfig(srv.URL)
