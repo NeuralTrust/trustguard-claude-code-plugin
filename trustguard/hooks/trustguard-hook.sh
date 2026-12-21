@@ -3,10 +3,13 @@
 #
 # Claude Code invokes this script on each hook event. It executes trustguard-claude-code
 # from the PATH when present (manual/MDM installs win); otherwise it installs
-# the pinned release for this OS/arch into ~/.trustguard/bin in the background,
-# verifying its SHA-256 against the table below, and evaluates from the next
-# event on. Every bootstrap failure fails open (Claude Code must never brick) with a
-# warning on stderr.
+# the pinned release for this OS/arch into ~/.trustguard/bin, verifying its
+# SHA-256 against the table below. SessionStart passes --install-now and waits
+# for the install, so the session's first prompt is evaluated: this is what
+# installs the binary where no MDM does (claude.ai managed settings, Claude
+# Code on the web). Any other event installs in the background and evaluates
+# from the next event on. Every bootstrap failure fails open (Claude Code must
+# never brick) with a warning on stderr.
 #
 # The VERSION and SHA256_* table are updated per release.
 set -u
@@ -14,6 +17,12 @@ set -u
 VERSION="0.1.26"
 BASE_URL="${TRUSTGUARD_CLAUDE_CODE_DOWNLOAD_BASE:-https://github.com/NeuralTrust/trustguard-claude-code-plugin/releases/download}"
 BIN_DIR="${TRUSTGUARD_CLAUDE_CODE_BIN_DIR:-$HOME/.trustguard/bin}"
+# --install-now (SessionStart): install in the foreground, within the hook's
+# timeout in hooks.json, instead of in the background.
+INSTALL_NOW=0
+if [ "${1:-}" = "--install-now" ]; then
+    INSTALL_NOW=1
+fi
 
 # Per-platform SHA-256 of the release binaries (filled per release).
 SHA256_darwin_amd64="4f763d0b8eb6493f8efb5993fca161f519ea8caa76888098a4b49963ae13f158"
@@ -76,12 +85,13 @@ fi
 URL="$BASE_URL/v$VERSION/trustguard-claude-code_${VERSION}_${OS}_${ARCH}${EXT}"
 mkdir -p "$BIN_DIR" 2>/dev/null || fail_open "cannot create $BIN_DIR"
 
+# install_binary downloads within $1 seconds.
 install_binary() {
     TMP="$BIN.download.$$"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --connect-timeout 5 --max-time 300 -o "$TMP" "$URL" || { rm -f "$TMP"; return 1; }
+        curl -fsSL --connect-timeout 5 --max-time "$1" -o "$TMP" "$URL" || { rm -f "$TMP"; return 1; }
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -T 300 -O "$TMP" "$URL" || { rm -f "$TMP"; return 1; }
+        wget -q -T "$1" -O "$TMP" "$URL" || { rm -f "$TMP"; return 1; }
     else
         return 1
     fi
@@ -107,7 +117,26 @@ LOCK="$BIN_DIR/install-claude-code-$VERSION.lock"
 if [ -d "$LOCK" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
     rmdir "$LOCK" 2>/dev/null || :
 fi
+if [ "$INSTALL_NOW" = 1 ]; then
+    # Waiting and downloading take at most 40 s, which leaves room within
+    # SessionStart's 60 s for the binary's own start-of-session work.
+    waited=0
+    while [ ! -x "$BIN" ] && [ "$waited" -lt 30 ]; do
+        if mkdir "$LOCK" 2>/dev/null; then
+            install_binary $((40 - waited))
+            rmdir "$LOCK" 2>/dev/null || :
+            break
+        fi
+        # Another hook is installing it: wait for that install.
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if [ -x "$BIN" ]; then
+        exec "$BIN" hook
+    fi
+    fail_open "could not install trustguard-claude-code $VERSION from $URL"
+fi
 if mkdir "$LOCK" 2>/dev/null; then
-    ( install_binary; rmdir "$LOCK" 2>/dev/null ) >/dev/null 2>&1 &
+    ( install_binary 300; rmdir "$LOCK" 2>/dev/null ) >/dev/null 2>&1 &
 fi
 fail_open "trustguard-claude-code $VERSION not installed yet; fetching it in the background"

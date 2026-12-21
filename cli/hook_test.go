@@ -447,6 +447,37 @@ func TestEvaluateStampsUserEmailFromClaudeJSON(t *testing.T) {
 	}
 }
 
+func TestEvaluateMarksCloudSessions(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), ".claude"))
+	for _, tc := range []struct {
+		name, remote, sessionID string
+		want                    map[string]any
+	}{
+		{name: "local", want: map[string]any{}},
+		{name: "cloud", remote: "true", sessionID: "session_01abc", want: map[string]any{"remote": true, "remote_session_id": "session_01abc"}},
+		{name: "cloud without a session id", remote: "true", want: map[string]any{"remote": true}},
+		{name: "not true", remote: "1", sessionID: "session_01abc", want: map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_REMOTE", tc.remote)
+			t.Setenv("CLAUDE_CODE_REMOTE_SESSION_ID", tc.sessionID)
+			for _, event := range []map[string]any{
+				{"hook_event_name": "UserPromptSubmit", "prompt": "hello", "session_id": "thr_1"},
+				{"hook_event_name": "PreToolUse", "tool_name": "mcp__github__get_issue", "tool_input": map[string]any{"n": 1}, "session_id": "thr_1"},
+			} {
+				srv, captured := stubGuard(t, EvaluateResponse{Status: "allow"})
+				_ = invokeHook(t, testConfig(srv.URL), event)
+				cc := hookAttr(t, captured, "claude_code")
+				for _, k := range []string{"remote", "remote_session_id"} {
+					if got, want := cc[k], tc.want[k]; got != want {
+						t.Fatalf("%s: attributes.claude_code.%s = %v, want %v", event["hook_event_name"], k, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestEvaluateStampsFullHookJSON(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), ".claude"))
 	srv, captured := stubGuard(t, EvaluateResponse{Status: "allow"})

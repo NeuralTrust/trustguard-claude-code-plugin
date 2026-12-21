@@ -10,7 +10,7 @@ This plugin only adds **local firewall hooks** on Claude Code.
 | --- | --- | --- |
 | **1. TrustGate MCP Gateway** | **All** Claude products | Org **Connectors** (Owner) + per-user OAuth |
 | **2. Claude Code plugin** | Claude Code only (hooks) | Server-managed / file managed settings |
-| **3. TrustGuard collector + binary** | Claude Code hooks only | Kandji MDM |
+| **3. TrustGuard collector + binary** | Claude Code hooks only | Kandji MDM, or `env` in claude.ai managed settings (README, "Org-wide from claude.ai only") |
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
