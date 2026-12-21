@@ -57,4 +57,6 @@ claude plugin list   # trustguard@neuraltrust enabled
 # /mcp → TrustGate from **org Connectors**, not "Provided by the Trustguard plugin"
 ```
 
-Hooks still need Kandji collector + binary.
+Hooks still need the collector key and the binary: from Kandji, or from
+claude.ai alone with `env` in the same managed settings (see
+[Org-wide from claude.ai only](../../README.md#org-wide-from-claudeai-only-no-mdm)).

@@ -41,7 +41,7 @@ minimum compatible server and chart versions.
 | --- | --- | --- |
 | **TrustGate MCP** | **All** Claude products | Owner → **Organization settings → Connectors** |
 | **Plugin** | Claude Code only (hooks) | Managed settings: enable `trustguard@neuraltrust` |
-| **Collector + binary** | Claude Code hooks only | Kandji [`mdm/kandji/`](./mdm/kandji/) |
+| **Collector + binary** | Claude Code hooks only | Kandji [`mdm/kandji/`](./mdm/kandji/), or claude.ai alone ([below](#org-wide-from-claudeai-only-no-mdm)) |
 
 ### 1. TrustGate for the Claude org (all products) — required
 
@@ -102,12 +102,80 @@ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command"
 # TrustGuard: source.application=claude-code-plugin
 ```
 
+## Org-wide from claude.ai only (no MDM)
+
+For Claude Code, an Owner of a Team or Enterprise organization can deploy the
+plugin, the binary and the key from claude.ai alone, without Kandji or a file
+on each computer.
+
+1. In TrustGuard, create a **Claude Code / IDE** collector and copy its
+   `tgk_…` key and the TrustGuard data URL.
+2. In claude.ai, open **Organization settings → Claude Code → Managed
+   settings** and paste:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "neuraltrust": {
+      "source": {
+        "source": "github",
+        "repo": "NeuralTrust/trustguard-claude-code-plugin"
+      },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": {
+    "trustguard@neuraltrust": true
+  },
+  "env": {
+    "TRUSTGUARD_API_KEY": "tgk_…",
+    "TRUSTGUARD_DATA_URL": "https://…"
+  }
+}
+```
+
+What happens:
+
+- Claude Code fetches these settings when a member signs in with the
+  organization's claude.ai account, and again every hour. Members cannot turn
+  the plugin off or change the values. From Claude Code v2.1.315 it applies
+  them without asking each member to approve the `env` values.
+- At the session's start the hook downloads the pinned binary from this
+  repository's releases into `~/.trustguard/bin` and checks its SHA-256 before
+  the first prompt, so the first prompt is evaluated. github.com must be
+  reachable.
+- The key and the URL reach the hook as environment variables.
+- Where the TrustSensor agent runs, the hook still asks its broker first, and
+  the event keeps the device's identity. The key serves only where no broker
+  answers. Claude Code applies these settings instead of the managed-settings
+  file the agent writes (the first managed source wins); both install the same
+  plugin.
+
+| Surface | Covered |
+| --- | --- |
+| Claude Code in a terminal or IDE | Yes |
+| Code tab of Claude Desktop | Yes |
+| Claude Code on the web (cloud sessions) | Yes, marked `attributes.claude_code.remote` |
+| Cowork, Chat, Claude in Slack | No: these do not read Claude Code's managed settings |
+
+Limits:
+
+- Members signed in with another account, an API key, Bedrock, Vertex or
+  Foundry, or with `ANTHROPIC_BASE_URL` set, do not receive these settings,
+  and so run without the plugin. Only a device policy closes this
+  (`forceLoginOrgUUID` through MDM); claude.ai cannot set it.
+- Members can read the key in their Claude Code environment, as they can read
+  it in the Kandji file.
+- A managed TrustGuard file on the computer
+  (`/Library/Application Support/TrustGuard/claude-code.json`) that carries a
+  key wins over the `env` values.
+
 ## Credentials map
 
 | Secret | Where |
 | --- | --- |
 | TrustGate MCP URL | Org **Connectors** only (all Claude products) |
-| TrustGuard collector `tgk_…` | Kandji / `~/.trustguard/claude-code.json` — **not** Connectors. Not needed where the TrustSensor agent's broker serves the hook |
+| TrustGuard collector `tgk_…` | Kandji / `~/.trustguard/claude-code.json` / `env` in claude.ai managed settings ([above](#org-wide-from-claudeai-only-no-mdm)) — **not** Connectors. Not needed where the TrustSensor agent's broker serves the hook |
 
 ## TrustSensor broker (devices with the endpoint agent)
 
