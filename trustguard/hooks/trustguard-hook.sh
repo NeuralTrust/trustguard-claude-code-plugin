@@ -14,7 +14,7 @@
 # The VERSION and SHA256_* table are updated per release.
 set -u
 
-VERSION="0.1.27"
+VERSION="0.1.28-dev.1"
 BASE_URL="${TRUSTGUARD_CLAUDE_CODE_DOWNLOAD_BASE:-https://github.com/NeuralTrust/trustguard-claude-code-plugin/releases/download}"
 BIN_DIR="${TRUSTGUARD_CLAUDE_CODE_BIN_DIR:-$HOME/.trustguard/bin}"
 # --install-now (SessionStart): install in the foreground, within the hook's
@@ -25,12 +25,12 @@ if [ "${1:-}" = "--install-now" ]; then
 fi
 
 # Per-platform SHA-256 of the release binaries (filled per release).
-SHA256_darwin_amd64="fc1210b991594736d97ecfa335e8e9d99928d58438ba0389486a9ddbeb473fc1"
-SHA256_darwin_arm64="d5f03ed0bd0e32b17eb01483547e534101f1c6eb9be2bf7d53163a170decef0b"
-SHA256_linux_amd64="2fcd5b4a6ee74fef820389aa668f616f973733576f43c95b064ec89ef55beda5"
-SHA256_linux_arm64="9bf30e9a4f0b5ea5a97cc5f4790a2fde3329369cd3c2f17fe4e2f6190dea795c"
-SHA256_windows_amd64="cd0ccc30a843f68244bbbd450905da905ab285751ec85044d6083ab8b146ab28"
-SHA256_windows_arm64="1dd713bf0ca2f271599aa13c085512c3a5661e250a80d6187cbf333a165076a2"
+SHA256_darwin_amd64="aa071263f1fa7966eb5df2347e4222e4188e3c2988ee3eb64e74e2ec92deaf2e"
+SHA256_darwin_arm64="4c9a3a39d1495d53ec7f9311d8ebf9fd1d8b36765144b991bb1635a723081964"
+SHA256_linux_amd64="176df45d3a1d0f76955bc70ece957f340cf17e91e46561c7fc3abae4b66048dd"
+SHA256_linux_arm64="82797507f1361e40e0e3eac15a7bc8b4d7d671b45d3c59f96030a4864ca34315"
+SHA256_windows_amd64="c16fbe518286a1818abef2ccdb9d0ec98a5869320f7e7b94d7e3532e20aee84f"
+SHA256_windows_arm64="ef371a4b05232688b1742a392f9ea202e1a69f957d52c3e8be1d2e8d19125b5d"
 
 fail_open() {
     echo "trustguard-claude-code bootstrap: $1 — allowing without evaluation" >&2
