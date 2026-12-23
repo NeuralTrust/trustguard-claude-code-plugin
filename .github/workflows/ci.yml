@@ -42,6 +42,10 @@ jobs:
           sh -n trustguard/hooks/trustguard-hook.sh
           sh trustguard/hooks/trustguard-hook.cmd
 
+      - name: Bootstrap fail_mode
+        if: runner.os != 'Windows'
+        run: scripts/test-bootstrap.sh
+
       - name: Kandji MDM scripts
         if: runner.os == 'Linux'
         run: make kandji-syntax
