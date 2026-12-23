@@ -237,6 +237,15 @@ Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 make build && make test && make install-local
 ```
 
+## Branching strategy
+
+Create your branch from `main` and open your pull request against `main`.
+Do not branch from `dev` or target it with a pull request.
+
+The [Dev release workflow](.github/workflows/dev-release.yml) builds the
+pilot plugin from `main` and replaces `dev` with the published build's commit.
+Changes made only on `dev` are lost on the next update.
+
 ## Releases (automated)
 
 Same model as the Cursor plugin. On every push to `main`, the **Release**
