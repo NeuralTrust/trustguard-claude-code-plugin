@@ -158,7 +158,7 @@ func TestStopAgent(t *testing.T) {
 		{"stop without a block", "PreToolUse", `{"status":"allow","stop_agent":true}`, `{}`},
 		{"stop in monitor", "PreToolUse", `{"status":"report","stop_agent":true,"findings":[` + runaway + `]}`, `{}`},
 		{"stop with ask", "PreToolUse", `{"status":"ask","stop_agent":true}`, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"` + askGeneric + `"}}`},
-		{"stop with transform", "PreToolUse", `{"status":"transform","stop_agent":true}`, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"TrustGuard detected sensitive data"}}`},
+		{"stop with transform", "PreToolUse", `{"status":"transform","stop_agent":true}`, `{` + deny("TrustGuard detected sensitive data") + `}`},
 		{"no stop on a tool result", "PostToolUse", `{"status":"block","stop_agent":true,"findings":[` + runaway + `]}`, `{"decision":"block","reason":"` + untrusted + `","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"` + untrusted + `"}}`},
 		{"no stop on a prompt", "UserPromptSubmit", `{"status":"block","stop_agent":true,"findings":[` + runaway + `]}`, `{"decision":"block","reason":"` + blockedGeneric + `"}`},
 	} {

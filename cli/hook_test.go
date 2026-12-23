@@ -248,28 +248,69 @@ func TestServerToolNameWithSeparators(t *testing.T) {
 	}
 }
 
-func TestPreToolUseTransformAskEmitsAsk(t *testing.T) {
-	srv, captured := stubGuard(t, EvaluateResponse{
-		Status: "transform",
-		Findings: []Finding{{
-			Source: FindingSource{Kind: "detector", DetectorName: "dlp"},
-			Signal: &FindingSignal{Type: "secret", Confidence: 0.9},
-		}},
-	})
-	cfg := testConfig(srv.URL)
-	cfg.TransformAction = "ask"
-	out := invokeHook(t, cfg, map[string]any{
-		"hook_event_name": "PreToolUse",
-		"tool_name":       "Bash",
-		"tool_input":      map[string]any{"command": "echo sk-test"},
-		"session_id":      "thr_1",
-	})
-	if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "ask" {
-		t.Fatalf("expected PreToolUse ask, got %+v", out)
+func maskedCall(name string, args map[string]any) map[string]any {
+	return map[string]any{"params": map[string]any{"name": name, "arguments": args}}
+}
+
+func TestPreToolUseTransformAppliesMaskedMCPInput(t *testing.T) {
+	for _, action := range []string{"ask", "allow", "deny", ""} {
+		srv, captured := stubGuard(t, EvaluateResponse{
+			Status:             "transform",
+			TransformedPayload: maskedCall("send", map[string]any{"q": "[REDACTED]"}),
+		})
+		cfg := testConfig(srv.URL)
+		cfg.TransformAction = action
+		out := invokeHook(t, cfg, map[string]any{
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "mcp__probe__send",
+			"tool_input":      map[string]any{"q": "sk-test"},
+			"session_id":      "thr_1",
+		})
+		h := out.HookSpecificOutput
+		if h == nil || h.PermissionDecision == "deny" || h.UpdatedInput["q"] != "[REDACTED]" {
+			t.Fatalf("%q: expected the masked input, got %+v", action, out)
+		}
+		params := (*captured)["payload"].(map[string]any)["params"].(map[string]any)
+		if params["name"] != "send" {
+			t.Fatalf("expected params.name=send, got %v", params)
+		}
 	}
-	params := (*captured)["payload"].(map[string]any)["params"].(map[string]any)
-	if params["name"] != "Bash" {
-		t.Fatalf("expected params.name=Bash, got %v", params)
+}
+
+func TestPreToolUseTransformDeniesShell(t *testing.T) {
+	for _, tool := range []string{"Bash", "PowerShell"} {
+		srv, _ := stubGuard(t, EvaluateResponse{
+			Status:             "transform",
+			TransformedPayload: maskedCall(tool, map[string]any{"command": "echo [REDACTED]"}),
+		})
+		out := invokeHook(t, testConfig(srv.URL), map[string]any{
+			"hook_event_name": "PreToolUse",
+			"tool_name":       tool,
+			"tool_input":      map[string]any{"command": "echo sk-test"},
+			"session_id":      "thr_1",
+		})
+		if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "deny" || out.HookSpecificOutput.UpdatedInput != nil {
+			t.Fatalf("%s: expected deny, got %+v", tool, out)
+		}
+	}
+}
+
+func TestPreToolUseTransformWithoutUsablePayloadDenies(t *testing.T) {
+	for name, payload := range map[string]map[string]any{
+		"missing":    nil,
+		"not object": {"params": map[string]any{"arguments": "not an object"}},
+		"empty args": maskedCall("send", map[string]any{}),
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: payload})
+		out := invokeHook(t, testConfig(srv.URL), map[string]any{
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "mcp__probe__send",
+			"tool_input":      map[string]any{"q": "sk-test"},
+			"session_id":      "thr_1",
+		})
+		if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "deny" || out.HookSpecificOutput.UpdatedInput != nil {
+			t.Fatalf("%s: expected deny, got %+v", name, out)
+		}
 	}
 }
 
@@ -297,21 +338,6 @@ func TestPreToolUseGateAskEmitsAsk(t *testing.T) {
 	}
 	if strings.Contains(got, "gate_ask") {
 		t.Fatalf("internal signal type must not appear in the prompt, got %q", got)
-	}
-}
-
-func TestPreToolUseTransformDenyBlocks(t *testing.T) {
-	srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
-	cfg := testConfig(srv.URL)
-	cfg.TransformAction = "deny"
-	out := invokeHook(t, cfg, map[string]any{
-		"hook_event_name": "PreToolUse",
-		"tool_name":       "Bash",
-		"tool_input":      map[string]any{"command": "echo sk-test"},
-		"session_id":      "thr_1",
-	})
-	if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "deny" {
-		t.Fatalf("expected deny, got %+v", out)
 	}
 }
 
@@ -560,34 +586,105 @@ func hookAttr(t *testing.T, captured *map[string]any, key string) map[string]any
 	return nested
 }
 
-func TestUserPromptSubmitTransformSaysPromptIsNotMasked(t *testing.T) {
-	for _, tc := range []struct {
-		action, decision, want string
-	}{
-		{"ask", "", "sent to the model unchanged"},
-		{"allow", "", "sent to the model unchanged"},
-		{"deny", "block", "The prompt was blocked by policy"},
-	} {
-		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
+func TestUserPromptSubmitTransformDenies(t *testing.T) {
+	for _, action := range []string{"ask", "allow", "deny", ""} {
+		srv, _ := stubGuard(t, EvaluateResponse{
+			Status:             "transform",
+			TransformedPayload: map[string]any{"messages": []any{map[string]any{"role": "user", "content": "my key is [REDACTED]"}}},
+		})
 		cfg := testConfig(srv.URL)
-		cfg.TransformAction = tc.action
+		cfg.TransformAction = action
 		out := invokeHook(t, cfg, map[string]any{
 			"hook_event_name": "UserPromptSubmit",
 			"prompt":          "my key is sk-test",
 			"session_id":      "thr_1",
 		})
-		if out.Decision != tc.decision {
-			t.Fatalf("%s: decision = %q, want %q", tc.action, out.Decision, tc.decision)
+		if out.Decision != "block" || !strings.Contains(out.Reason, "The prompt was blocked by policy") {
+			t.Fatalf("%q: expected a block, got %+v", action, out)
 		}
-		msg := out.Reason
-		if tc.decision == "" {
-			if out.SystemMessage == "" || out.HookSpecificOutput == nil {
-				t.Fatalf("%s: expected a warning, got %+v", tc.action, out)
-			}
-			msg = out.SystemMessage
+	}
+}
+
+func maskedResult(texts ...string) map[string]any {
+	blocks := []any{}
+	for _, text := range texts {
+		blocks = append(blocks, map[string]any{"type": "text", "text": text})
+	}
+	return map[string]any{"result": map[string]any{"content": blocks}}
+}
+
+func TestPostToolUseTransformAppliesMaskedOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response any
+		masked   map[string]any
+		want     any
+	}{
+		{"string", "token sk-test", maskedResult("token [REDACTED]"), "token [REDACTED]"},
+		{
+			"shell",
+			map[string]any{"stdout": "token sk-test", "stderr": "", "interrupted": false},
+			maskedResult("token [REDACTED]"),
+			map[string]any{"stdout": "token [REDACTED]", "stderr": "", "interrupted": false},
+		},
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: tc.masked})
+		out := invokeHook(t, testConfig(srv.URL), map[string]any{
+			"hook_event_name": "PostToolUse",
+			"tool_name":       "Bash",
+			"tool_response":   tc.response,
+			"session_id":      "thr_1",
+		})
+		if out.Decision != "" || out.HookSpecificOutput == nil {
+			t.Fatalf("%s: expected a rewrite, got %+v", tc.name, out)
 		}
-		if !strings.Contains(msg, tc.want) {
-			t.Errorf("%s: message %q does not contain %q", tc.action, msg, tc.want)
+		got, _ := json.Marshal(out.HookSpecificOutput.UpdatedToolOutput)
+		want, _ := json.Marshal(tc.want)
+		if string(got) != string(want) {
+			t.Errorf("%s: updatedToolOutput = %s, want %s", tc.name, got, want)
+		}
+	}
+}
+
+func TestPostToolUseTransformWithoutPayloadIsUntrusted(t *testing.T) {
+	srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
+	out := invokeHook(t, testConfig(srv.URL), map[string]any{
+		"hook_event_name": "PostToolUse",
+		"tool_name":       "Bash",
+		"tool_response":   "token sk-test",
+		"session_id":      "thr_1",
+	})
+	if out.Decision != "block" || out.HookSpecificOutput.UpdatedToolOutput != nil || !strings.Contains(out.Reason, "untrusted") {
+		t.Fatalf("expected the untrusted flag, got %+v", out)
+	}
+}
+
+func TestPostToolUseTransformKeepsUntrustedWhenNotRewritable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		response any
+		budget   int
+	}{
+		"shell with extra string field": {
+			map[string]any{"stdout": "token sk-test", "stderr": "", "returnCodeInterpretation": "key sk-live-123"}, 0,
+		},
+		"shell over budget": {
+			map[string]any{"stdout": "token sk-test-token", "stderr": ""}, 8,
+		},
+		"string over budget": {"token sk-test-token", 8},
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: maskedResult("token [REDACTED]")})
+		cfg := testConfig(srv.URL)
+		if tc.budget > 0 {
+			cfg.MaxContentBytes = tc.budget
+		}
+		out := invokeHook(t, cfg, map[string]any{
+			"hook_event_name": "PostToolUse",
+			"tool_name":       "Bash",
+			"tool_response":   tc.response,
+			"session_id":      "thr_1",
+		})
+		if out.Decision != "block" || out.HookSpecificOutput.UpdatedToolOutput != nil || !strings.Contains(out.Reason, "untrusted") {
+			t.Errorf("%s: expected the untrusted flag, got %+v", name, out)
 		}
 	}
 }

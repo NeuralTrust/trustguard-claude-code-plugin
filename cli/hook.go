@@ -60,6 +60,10 @@ type hookSpecificOutput struct {
 	PermissionDecision       string `json:"permissionDecision,omitempty"`
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
 	AdditionalContext        string `json:"additionalContext,omitempty"`
+	// UpdatedInput replaces a tool's arguments (PreToolUse); UpdatedToolOutput
+	// replaces its result (PostToolUse). Both carry the masked text.
+	UpdatedInput      map[string]any `json:"updatedInput,omitempty"`
+	UpdatedToolOutput any            `json:"updatedToolOutput,omitempty"`
 }
 
 const (
@@ -83,6 +87,10 @@ type verdict struct {
 	// stopAgent ends the agent's turn on a denied tool call, with userMessage as
 	// the reason.
 	stopAgent bool
+	// masked is TrustGuard's transformed_payload for a mask verdict.
+	masked map[string]any
+	// budget is the content size limit the evaluated output was clipped to.
+	budget int
 }
 
 func runHook(stdin io.Reader, stdout io.Writer, cfg Config) error {
@@ -250,19 +258,11 @@ func toolResult(cfg Config, in hookInput) (result map[string]any, ok bool) {
 		}
 		return map[string]any{"content": textContent(clip(in.Error, cfg.MaxContentBytes)), "isError": true}, true
 	}
-	text := toolResponseText(in.ToolResponse)
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(toolResponseText(in.ToolResponse)) == "" {
 		return nil, false
 	}
-	content := textContent(clip(text, cfg.MaxContentBytes))
-	if printed, ok := shellOutput(in.ToolResponse, cfg.MaxContentBytes); ok {
-		content = printed
-	}
-	if full, ok := mcpResult(in.ToolName, in.ToolResponse, cfg.MaxContentBytes, content); ok {
-		return full, true
-	}
-	result = map[string]any{"content": content}
-	if mcpFailed(in.ToolName, in.ToolResponse) {
+	result, kind := outputResult(in, cfg.MaxContentBytes)
+	if kind != "mcp" && mcpFailed(in.ToolName, in.ToolResponse) {
 		result["isError"] = true
 	}
 	return result, true
@@ -270,6 +270,21 @@ func toolResult(cfg Config, in hookInput) (result map[string]any, ok bool) {
 
 func textContent(text string) []any {
 	return []any{map[string]any{"type": "text", "text": text}}
+}
+
+// outputResult is the tool result sent to the guard. kind says how it was built:
+// "shell" (stdout/stderr blocks), "mcp" (a full MCP result) or "text" (one block).
+func outputResult(in hookInput, budget int) (result map[string]any, kind string) {
+	content := textContent(clip(toolResponseText(in.ToolResponse), budget))
+	kind = "text"
+	if printed, ok := shellOutput(in.ToolResponse, budget); ok {
+		content, kind = printed, "shell"
+	}
+	result = map[string]any{"content": content}
+	if full, ok := mcpResult(in.ToolName, in.ToolResponse, budget, content); ok {
+		result, kind = full, "mcp"
+	}
+	return result, kind
 }
 
 func decodeToolArguments(raw json.RawMessage) any {
@@ -349,14 +364,8 @@ func applyVerdict(cfg Config, res *EvaluateResponse) verdict {
 		if reason != "" {
 			msg = "TrustGuard detected sensitive data: " + reason
 		}
-		permission := permissionAsk
-		switch cfg.TransformAction {
-		case "deny":
-			permission = permissionDeny
-		case "allow":
-			permission = permissionAllow
-		}
-		return verdict{permission: permission, userMessage: msg, fromTransform: true}
+		// A mask is applied where the event can rewrite content, denied otherwise.
+		return verdict{permission: permissionDeny, userMessage: msg, fromTransform: true, masked: res.TransformedPayload, budget: cfg.MaxContentBytes}
 	case "ask":
 		return verdict{permission: permissionAsk, userMessage: askApprovalMessage}
 	case "report":
@@ -438,14 +447,9 @@ func allowOutput(in hookInput) hookOutput {
 func toHookOutput(in hookInput, v verdict) hookOutput {
 	switch in.HookEventName {
 	case "UserPromptSubmit":
-		// Claude Code cannot rewrite a submitted prompt, so a masked prompt is
-		// either blocked or sent as typed: say which.
+		// Claude Code cannot rewrite a submitted prompt, so a masked prompt is blocked.
 		if v.fromTransform {
-			if v.permission == permissionDeny {
-				v.userMessage += ". The prompt was blocked by policy: Claude Code cannot mask prompts"
-			} else {
-				v.userMessage += ". Claude Code cannot mask a prompt, so it was sent to the model unchanged"
-			}
+			v.userMessage += ". The prompt was blocked by policy: Claude Code cannot mask prompts"
 		}
 		if v.permission == permissionDeny {
 			return hookOutput{
@@ -464,6 +468,15 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 		return out
 
 	case "PreToolUse":
+		if v.fromTransform {
+			if args, ok := maskedArguments(in, v.masked); ok {
+				// No permissionDecision: the user's normal permission flow still runs on the masked input.
+				return hookOutput{HookSpecificOutput: &hookSpecificOutput{
+					HookEventName: "PreToolUse",
+					UpdatedInput:  args,
+				}}
+			}
+		}
 		if v.permission == permissionDeny {
 			out := hookOutput{
 				HookSpecificOutput: &hookSpecificOutput{
@@ -501,6 +514,14 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 	case "PostToolUse":
 		// The tool already ran. Detector findings replace the result for the
 		// model; a gate ask on output must not revoke an already-approved call.
+		if v.fromTransform {
+			if masked, ok := maskedToolOutput(in, v.masked, v.budget); ok {
+				return hookOutput{HookSpecificOutput: &hookSpecificOutput{
+					HookEventName:     "PostToolUse",
+					UpdatedToolOutput: masked,
+				}}
+			}
+		}
 		out := hookOutput{}
 		if postToolUntrusted(v) {
 			out.Decision = "block"
@@ -533,7 +554,74 @@ func untrustedResultMessage(v verdict) string {
 }
 
 func postToolUntrusted(v verdict) bool {
-	return v.permission == permissionDeny || (v.permission == permissionAsk && v.fromTransform)
+	return v.permission == permissionDeny
+}
+
+// maskedArguments returns the tool arguments of a masked tools/call payload.
+// Shell tools are never rewritten: mask tokens are shell globs, so they are denied.
+func maskedArguments(in hookInput, masked map[string]any) (map[string]any, bool) {
+	if in.ToolName == "Bash" || in.ToolName == "PowerShell" {
+		return nil, false
+	}
+	params, _ := masked["params"].(map[string]any)
+	args, ok := params["arguments"].(map[string]any)
+	return args, ok && len(args) > 0
+}
+
+// maskedTexts returns the text blocks of a masked tool result.
+func maskedTexts(masked map[string]any) ([]string, bool) {
+	result, _ := masked["result"].(map[string]any)
+	blocks, _ := result["content"].([]any)
+	var texts []string
+	for _, b := range blocks {
+		block, _ := b.(map[string]any)
+		text, ok := block["text"].(string)
+		if !ok {
+			return nil, false
+		}
+		texts = append(texts, text)
+	}
+	return texts, len(texts) > 0
+}
+
+// maskedToolOutput rebuilds the tool_response with the masked text. ok is false
+// unless the evaluated payload maps back onto the response as sent, unclipped, so
+// the caller keeps the untrusted flag.
+func maskedToolOutput(in hookInput, masked map[string]any, budget int) (any, bool) {
+	texts, ok := maskedTexts(masked)
+	if !ok {
+		return nil, false
+	}
+	_, kind := outputResult(in, budget)
+	var asString string
+	if json.Unmarshal(in.ToolResponse, &asString) == nil {
+		if kind != "text" || len(asString) > budget || len(texts) != 1 {
+			return nil, false
+		}
+		return texts[0], true
+	}
+	if kind != "shell" {
+		return nil, false
+	}
+	var fields map[string]any
+	if json.Unmarshal(in.ToolResponse, &fields) != nil {
+		return nil, false
+	}
+	// shellOutput sent stdout then stderr, skipping blank ones: map the blocks back.
+	next := 0
+	for _, name := range []string{"stdout", "stderr"} {
+		text, _ := fields[name].(string)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if next >= len(texts) || clip(text, budget) != text {
+			return nil, false
+		}
+		budget -= len(text)
+		fields[name] = texts[next]
+		next++
+	}
+	return fields, next == len(texts)
 }
 
 // A known connection gives the boundary even when the tool itself contains "__".

@@ -227,6 +227,19 @@ or the user stopped, or whose arguments Claude Code rejected.
 file, `hooks/tool-failure.json`: an older version rejects any hooks file that names
 an event it does not know, so in `hooks/hooks.json` it would turn off every hook.
 
+### Mask (`transform`) verdicts
+
+The original text of a mask is never forwarded where the hook can prevent it. `transform_action` is accepted in config files and ignored for masks.
+
+| Event | Mask |
+| --- | --- |
+| `UserPromptSubmit` | denied (`decision: "block"`): Claude Code cannot rewrite a prompt |
+| `PreToolUse` | MCP and file tools: masked input applied through `updatedInput`; shell commands (`Bash`, `PowerShell`): denied, because mask tokens are shell globs. Denied too if `transformed_payload` is missing or has no non-empty arguments object |
+| `PostToolUse` | masked text applied through `updatedToolOutput` for string and shell results. When the output cannot be rewritten (shape not rewritable, payload missing or invalid), the model still sees the original output and it is only flagged untrusted (`decision: "block"` + untrusted guidance; the tool already ran) |
+| `PostToolUseFailure` | cannot be rewritten: the model still sees the error, with untrusted guidance as `additionalContext` |
+
+In auto mode, Claude Code can still deny a call whose input was rewritten.
+
 Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 `attributes.user.email` is the account email from `~/.claude.json`
 (`oauthAccount.emailAddress`). `attributes.claude_code` carries the event's
