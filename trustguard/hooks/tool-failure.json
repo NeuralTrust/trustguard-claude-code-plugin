@@ -1,0 +1,16 @@
+{
+  "description": "Failed tool calls. Kept out of hooks.json: Claude Code before 2.0.56 does not know this event and rejects the whole file that names it",
+  "hooks": {
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trustguard-hook.sh\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

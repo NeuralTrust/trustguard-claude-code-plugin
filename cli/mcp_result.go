@@ -30,6 +30,15 @@ func mcpResult(toolName string, raw json.RawMessage, budget int, main []any) (re
 	return mcpContentList(raw, budget, main)
 }
 
+// mcpFailed reports whether an MCP tool result says that the call failed. It keeps
+// that signal for a result that mcpResult could not send whole.
+func mcpFailed(toolName string, raw json.RawMessage) bool {
+	var fields struct {
+		IsError bool `json:"isError"`
+	}
+	return strings.HasPrefix(toolName, "mcp__") && json.Unmarshal(raw, &fields) == nil && fields.IsError
+}
+
 // structuredString handles a tool_response that is a JSON string holding an object or
 // array. Claude Code passes structuredContent that way and shows the model exactly that;
 // the probe carries all its keys and values, as TrustGate sends it.
@@ -53,7 +62,7 @@ func structuredString(raw json.RawMessage, budget int) (map[string]any, bool) {
 	if strings.TrimSpace(probe) == "" {
 		return nil, false
 	}
-	result := map[string]any{"content": []any{map[string]any{"type": "text", "text": probe}}}
+	result := map[string]any{"content": textContent(probe)}
 	if enc, _ := json.Marshal(result); len(enc) > budget {
 		return nil, false
 	}

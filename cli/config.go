@@ -40,6 +40,7 @@ type Config struct {
 	// attributes.user.email.
 	ConsumerID string `json:"consumer_id"`
 	// Events disables individual hook events, e.g. {"PostToolUse": false}.
+	// PostToolUseFailure follows PostToolUse unless it is set here.
 	Events map[string]bool `json:"events"`
 	// Broker is "auto" (default): when the TrustSensor endpoint agent serves
 	// this hook on the device, evaluate through its local broker, which
@@ -246,6 +247,10 @@ func (c *Config) eventEnabled(name string) bool {
 		return true
 	}
 	enabled, found := c.Events[name]
+	if !found && name == "PostToolUseFailure" {
+		// Whoever turned tool results off did not want failed ones sent either.
+		return c.eventEnabled("PostToolUse")
+	}
 	return !found || enabled
 }
 

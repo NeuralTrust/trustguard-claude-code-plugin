@@ -28,11 +28,14 @@ type hookInput struct {
 	// UserPromptSubmit
 	Prompt string `json:"prompt"`
 
-	// PreToolUse / PostToolUse
+	// PreToolUse / PostToolUse / PostToolUseFailure
 	ToolName     string          `json:"tool_name"`
 	ToolUseID    string          `json:"tool_use_id"`
 	ToolInput    json.RawMessage `json:"tool_input"`
 	ToolResponse json.RawMessage `json:"tool_response"`
+	// Error is the text of a failed tool call (PostToolUseFailure).
+	Error       string `json:"error"`
+	IsInterrupt bool   `json:"is_interrupt"`
 	// MCPServer names the server of an MCP tool (Claude Code 2.1.274+).
 	MCPServer *mcpServer `json:"mcp_server"`
 
@@ -41,8 +44,8 @@ type hookInput struct {
 }
 
 // hookOutput is the stdout answer. Claude Code prefers hookSpecificOutput for
-// PreToolUse / PostToolUse / UserPromptSubmit decisions; decision:"block" is
-// the portable deny for prompts and post-tool feedback.
+// PreToolUse / PostToolUse / PostToolUseFailure / UserPromptSubmit decisions;
+// decision:"block" is the portable deny for prompts and post-tool feedback.
 type hookOutput struct {
 	Continue           *bool               `json:"continue,omitempty"`
 	StopReason         string              `json:"stopReason,omitempty"`
@@ -218,18 +221,10 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 		stampMCPServer(base.Attributes, in)
 		return base, true
 
-	case "PostToolUse":
-		text := toolResponseText(in.ToolResponse)
-		if strings.TrimSpace(text) == "" {
+	case "PostToolUse", "PostToolUseFailure":
+		result, ok := toolResult(cfg, in)
+		if !ok {
 			return base, false
-		}
-		content := []any{map[string]any{"type": "text", "text": clip(text, cfg.MaxContentBytes)}}
-		if printed, ok := shellOutput(in.ToolResponse, cfg.MaxContentBytes); ok {
-			content = printed
-		}
-		result := map[string]any{"content": content}
-		if full, ok := mcpResult(in.ToolName, in.ToolResponse, cfg.MaxContentBytes, content); ok {
-			result = full
 		}
 		base.Direction = "output"
 		base.Protocol = "mcp"
@@ -243,6 +238,38 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 		return base, true
 	}
 	return base, false
+}
+
+// toolResult is the MCP result of a tool call. isError marks a failed one, with or
+// without text. ok is false when there is nothing to evaluate: a blank success, or
+// a call the user interrupted.
+func toolResult(cfg Config, in hookInput) (result map[string]any, ok bool) {
+	if in.HookEventName == "PostToolUseFailure" {
+		if in.IsInterrupt {
+			return nil, false
+		}
+		return map[string]any{"content": textContent(clip(in.Error, cfg.MaxContentBytes)), "isError": true}, true
+	}
+	text := toolResponseText(in.ToolResponse)
+	if strings.TrimSpace(text) == "" {
+		return nil, false
+	}
+	content := textContent(clip(text, cfg.MaxContentBytes))
+	if printed, ok := shellOutput(in.ToolResponse, cfg.MaxContentBytes); ok {
+		content = printed
+	}
+	if full, ok := mcpResult(in.ToolName, in.ToolResponse, cfg.MaxContentBytes, content); ok {
+		return full, true
+	}
+	result = map[string]any{"content": content}
+	if mcpFailed(in.ToolName, in.ToolResponse) {
+		result["isError"] = true
+	}
+	return result, true
+}
+
+func textContent(text string) []any {
+	return []any{map[string]any{"type": "text", "text": text}}
 }
 
 func decodeToolArguments(raw json.RawMessage) any {
@@ -485,6 +512,17 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 		}
 		return out
 
+	case "PostToolUseFailure":
+		// The call already failed, so there is nothing to block: the model reads this
+		// next to the error.
+		if !postToolUntrusted(v) {
+			return hookOutput{}
+		}
+		return hookOutput{HookSpecificOutput: &hookSpecificOutput{
+			HookEventName:     "PostToolUseFailure",
+			AdditionalContext: untrustedResultMessage(v),
+		}}
+
 	default:
 		return hookOutput{}
 	}
@@ -565,11 +603,11 @@ func stampToolName(attrs map[string]any, toolName string) {
 }
 
 // hookContentFields are the stdin fields that hold what an event is evaluated
-// on: the prompt, the tool's arguments, the tool's output. The payload already
+// on: the prompt, the tool's arguments, its output or error. The payload already
 // carries them, the output clipped to MaxContentBytes. A second copy under
 // attributes.claude_code would be stored as sent, unclipped, and no detector
 // reads attributes, so DLP would never mask it.
-var hookContentFields = []string{"prompt", "tool_input", "tool_response"}
+var hookContentFields = []string{"prompt", "tool_input", "tool_response", "error"}
 
 // hookLocalFields are the stdin fields that only mean something on the computer: paths of
 // Claude Code's own files, which carry the person's user name, and the model's window size.

@@ -217,6 +217,15 @@ Or `claude --plugin-dir ./trustguard` from a clone.
 | `UserPromptSubmit` | `llm` | input | `decision: "block"` | continues with a warning (no confirmation UI) |
 | `PreToolUse` (any tool, `Bash` included) | `mcp` tools/call | input | `permissionDecision: "deny"` | `permissionDecision: "ask"` |
 | `PostToolUse` | `mcp` result | output | `decision: "block"` + untrusted guidance | allowed — must not re-challenge an approved tool |
+| `PostToolUseFailure` (the tool failed) | `mcp` result with `isError: true` | output | untrusted guidance as `additionalContext`: the model still sees the error | allowed, as in `PostToolUse` |
+
+Turning `PostToolUse` off in `events` also turns `PostToolUseFailure` off, unless
+`events` sets it. TrustGuard gets no result for a call that a hook, a permission
+or the user stopped, or whose arguments Claude Code rejected.
+
+`PostToolUseFailure` needs Claude Code 2.0.56 or later. It is declared in its own
+file, `hooks/tool-failure.json`: an older version rejects any hooks file that names
+an event it does not know, so in `hooks/hooks.json` it would turn off every hook.
 
 Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 `attributes.user.email` is the account email from `~/.claude.json`
@@ -234,7 +243,7 @@ blocks of the same call), the hook also answers `continue: false` with the same
 message as `stopReason`, and Claude Code ends the turn. In a subagent it ends only
 the subagent: its parent goes on. On other events the hook ignores `stop_agent`: on a
 prompt or a successful tool result `continue: false` makes Claude Code drop the
-block.
+block, and on `PostToolUseFailure` Claude Code ignores it.
 
 ## Layout
 
