@@ -218,6 +218,18 @@ Or `claude --plugin-dir ./trustguard` from a clone.
 | `PreToolUse` (any tool, `Bash` included) | `mcp` tools/call | input | `permissionDecision: "deny"` | `permissionDecision: "ask"` |
 | `PostToolUse` | `mcp` result | output | `decision: "block"` + untrusted guidance | allowed — must not re-challenge an approved tool |
 
+### Mask (`transform`) verdicts
+
+The original text of a mask is never forwarded where the hook can prevent it. `transform_action` is accepted in config files and ignored for masks.
+
+| Event | Mask |
+| --- | --- |
+| `UserPromptSubmit` | denied (`decision: "block"`): Claude Code cannot rewrite a prompt |
+| `PreToolUse` | MCP and file tools: masked input applied through `updatedInput`; shell commands (`Bash`, `PowerShell`): denied, because mask tokens are shell globs. Denied too if `transformed_payload` is missing or has no non-empty arguments object |
+| `PostToolUse` | masked text applied through `updatedToolOutput` for string and shell results. When the output cannot be rewritten (shape not rewritable, payload missing or invalid), the model still sees the original output and it is only flagged untrusted (`decision: "block"` + untrusted guidance; the tool already ran) |
+
+In auto mode, Claude Code can still deny a call whose input was rewritten.
+
 Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 `attributes.user.email` is the account email from `~/.claude.json`
 (`oauthAccount.emailAddress`). `consumer_id` is only sent when set via
