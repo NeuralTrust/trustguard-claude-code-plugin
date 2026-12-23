@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -210,6 +211,9 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			return base, false
 		}
 		content := []any{map[string]any{"type": "text", "text": clip(text, cfg.MaxContentBytes)}}
+		if printed, ok := shellOutput(in.ToolResponse, cfg.MaxContentBytes); ok {
+			content = printed
+		}
 		result := map[string]any{"content": content}
 		if full, ok := mcpResult(in.ToolName, in.ToolResponse, cfg.MaxContentBytes, content); ok {
 			result = full
@@ -253,6 +257,42 @@ func toolResponseText(raw json.RawMessage) string {
 	}
 	// Prefer a compact JSON encoding so MCP result objects stay inspectable.
 	return strings.TrimSpace(string(raw))
+}
+
+// shellOutput returns what a shell command printed, stdout then stderr, as the text the
+// model reads. The result object itself is JSON, where a line break or a quote is an
+// escape the detectors would score. ok is false unless the object is only that text and
+// flags: a field holding anything else is sent with the whole object, so it is scored too.
+func shellOutput(raw json.RawMessage, budget int) ([]any, bool) {
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, false
+	}
+	if _, ok := fields["stdout"].(string); !ok {
+		return nil, false
+	}
+	for name, value := range fields {
+		switch v := value.(type) {
+		case nil, bool, float64:
+		case string:
+			if name != "stdout" && name != "stderr" && strings.TrimSpace(v) != "" {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	var blocks []any
+	for _, name := range []string{"stdout", "stderr"} {
+		text, _ := fields[name].(string)
+		text = clip(text, budget)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		budget -= len(text)
+		blocks = append(blocks, map[string]any{"type": "text", "text": text})
+	}
+	return blocks, len(blocks) > 0
 }
 
 func applyVerdict(cfg Config, res *EvaluateResponse) verdict {
@@ -507,6 +547,10 @@ func stampToolName(attrs map[string]any, toolName string) {
 // reads attributes, so DLP would never mask it.
 var hookContentFields = []string{"prompt", "tool_input", "tool_response"}
 
+// hookLocalFields are the stdin fields that only mean something on the computer: paths of
+// Claude Code's own files, which carry the person's user name, and the model's window size.
+var hookLocalFields = []string{"transcript_path", "scratchpad_dir", "context_window"}
+
 // hookAttributes retains native metadata. MCP events use the fields defined by the hook contract.
 func hookAttributes(raw json.RawMessage) map[string]any {
 	var m map[string]any
@@ -516,7 +560,7 @@ func hookAttributes(raw json.RawMessage) map[string]any {
 	toolName, _ := m["tool_name"].(string)
 	if _, present := m["mcp_server"]; present || strings.HasPrefix(toolName, "mcp__") {
 		projected := make(map[string]any)
-		for _, k := range []string{"hook_event_name", "session_id", "turn_id", "prompt_id", "tool_use_id", "tool_name", "cwd", "transcript_path", "permission_mode", "agent_id", "agent_type", "model"} {
+		for _, k := range []string{"hook_event_name", "session_id", "turn_id", "prompt_id", "tool_use_id", "tool_name", "cwd", "permission_mode", "agent_id", "agent_type", "model"} {
 			if v, ok := m[k].(string); ok {
 				projected[k] = v
 			}
@@ -532,7 +576,7 @@ func hookAttributes(raw json.RawMessage) map[string]any {
 		}
 		return projected
 	}
-	for _, field := range hookContentFields {
+	for _, field := range slices.Concat(hookContentFields, hookLocalFields) {
 		delete(m, field)
 	}
 	return m
