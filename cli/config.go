@@ -26,7 +26,8 @@ type Config struct {
 	FailMode string `json:"fail_mode"`
 	// TransformAction is parsed so existing config files load; a mask ignores it.
 	TransformAction string `json:"transform_action"`
-	// ReportNotice attaches a user-visible warning when findings are report-only.
+	// ReportNotice shows the person a warning when a prompt has report-only
+	// findings. The model never sees it, and tool calls show nothing.
 	ReportNotice *bool `json:"report_notice"`
 	// TimeoutMS bounds each /v1/evaluate call.
 	TimeoutMS int `json:"timeout_ms"`
@@ -37,6 +38,7 @@ type Config struct {
 	// attributes.user.email.
 	ConsumerID string `json:"consumer_id"`
 	// Events disables individual hook events, e.g. {"PostToolUse": false}.
+	// PostToolUseFailure follows PostToolUse unless it is set here.
 	Events map[string]bool `json:"events"`
 	// Broker is "auto" (default): when the TrustSensor endpoint agent serves
 	// this hook on the device, evaluate through its local broker, which
@@ -51,6 +53,9 @@ type Config struct {
 	// broker or consent setting. Locked fields then refuse user-file and env overrides so
 	// a developer cannot disable or redirect the org firewall.
 	managed bool
+
+	// ci is sent as attributes.claude_code.ci: the CI variable is a true boolean.
+	ci bool
 }
 
 // ConsentConfig binds verified consent to a Claude Code MCP connection.
@@ -165,6 +170,8 @@ func applyOverlay(cfg *Config, overlay Config) {
 }
 
 func applyEnv(cfg *Config) {
+	// A CI value that is not a boolean leaves ci false.
+	cfg.ci, _ = strconv.ParseBool(strings.TrimSpace(os.Getenv("CI")))
 	if v := os.Getenv("TRUSTGUARD_DATA_URL"); v != "" && !cfg.managed {
 		cfg.DataURL = v
 	}
@@ -237,6 +244,10 @@ func (c *Config) eventEnabled(name string) bool {
 		return true
 	}
 	enabled, found := c.Events[name]
+	if !found && name == "PostToolUseFailure" {
+		// Whoever turned tool results off did not want failed ones sent either.
+		return c.eventEnabled("PostToolUse")
+	}
 	return !found || enabled
 }
 

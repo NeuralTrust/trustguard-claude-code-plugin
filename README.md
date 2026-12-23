@@ -217,6 +217,15 @@ Or `claude --plugin-dir ./trustguard` from a clone.
 | `UserPromptSubmit` | `llm` | input | `decision: "block"` | continues with a warning (no confirmation UI) |
 | `PreToolUse` (any tool, `Bash` included) | `mcp` tools/call | input | `permissionDecision: "deny"` | `permissionDecision: "ask"` |
 | `PostToolUse` | `mcp` result | output | `decision: "block"` + untrusted guidance | allowed — must not re-challenge an approved tool |
+| `PostToolUseFailure` (the tool failed) | `mcp` result with `isError: true` | output | untrusted guidance as `additionalContext`: the model still sees the error | allowed, as in `PostToolUse` |
+
+Turning `PostToolUse` off in `events` also turns `PostToolUseFailure` off, unless
+`events` sets it. TrustGuard gets no result for a call that a hook, a permission
+or the user stopped, or whose arguments Claude Code rejected.
+
+`PostToolUseFailure` needs Claude Code 2.0.56 or later. It is declared in its own
+file, `hooks/tool-failure.json`: an older version rejects any hooks file that names
+an event it does not know, so in `hooks/hooks.json` it would turn off every hook.
 
 ### Mask (`transform`) verdicts
 
@@ -227,13 +236,27 @@ The original text of a mask is never forwarded where the hook can prevent it. `t
 | `UserPromptSubmit` | denied (`decision: "block"`): Claude Code cannot rewrite a prompt |
 | `PreToolUse` | MCP and file tools: masked input applied through `updatedInput`; shell commands (`Bash`, `PowerShell`): denied, because mask tokens are shell globs. Denied too if `transformed_payload` is missing or has no non-empty arguments object |
 | `PostToolUse` | masked text applied through `updatedToolOutput` for string and shell results. When the output cannot be rewritten (shape not rewritable, payload missing or invalid), the model still sees the original output and it is only flagged untrusted (`decision: "block"` + untrusted guidance; the tool already ran) |
+| `PostToolUseFailure` | cannot be rewritten: the model still sees the error, with untrusted guidance as `additionalContext` |
 
 In auto mode, Claude Code can still deny a call whose input was rewritten.
 
 Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 `attributes.user.email` is the account email from `~/.claude.json`
-(`oauthAccount.emailAddress`). `consumer_id` is only sent when set via
-`TRUSTGUARD_CONSUMER_ID` or `consumer_id` in config; otherwise it is omitted.
+(`oauthAccount.emailAddress`). `attributes.claude_code` carries the event's
+metadata (`permission_mode`, and `agent_id` and `agent_type` in a subagent)
+plus `plugin_version` and, when `CI` is true, `ci: "true"`. `consumer_id` is
+only sent when set via `TRUSTGUARD_CONSUMER_ID` or `consumer_id` in config;
+otherwise it is omitted.
+
+In Monitor (`report`) the model is told nothing: the person sees a warning on a
+flagged prompt (`report_notice: false` turns it off) and nothing on a tool call.
+
+When the block of a tool call carries `stop_agent: true` (the model ignored earlier
+blocks of the same call), the hook also answers `continue: false` with the same
+message as `stopReason`, and Claude Code ends the turn. In a subagent it ends only
+the subagent: its parent goes on. On other events the hook ignores `stop_agent`: on a
+prompt or a successful tool result `continue: false` makes Claude Code drop the
+block, and on `PostToolUseFailure` Claude Code ignores it.
 
 ## Layout
 

@@ -17,5 +17,6 @@
     "enterprise",
     "hooks"
   ],
-  "skills": "./skills/"
+  "skills": "./skills/",
+  "hooks": "./hooks/tool-failure.json"
 }
