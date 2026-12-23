@@ -28,7 +28,8 @@ type Config struct {
 	// cannot rewrite content): "ask" (default), "deny" or "allow".
 	// PreToolUse emits permissionDecision "ask" so the host can confirm.
 	TransformAction string `json:"transform_action"`
-	// ReportNotice attaches a user-visible warning when findings are report-only.
+	// ReportNotice shows the person a warning when a prompt has report-only
+	// findings. The model never sees it, and tool calls show nothing.
 	ReportNotice *bool `json:"report_notice"`
 	// TimeoutMS bounds each /v1/evaluate call.
 	TimeoutMS int `json:"timeout_ms"`

@@ -41,16 +41,26 @@ func stubGuard(t *testing.T, response EvaluateResponse) (*httptest.Server, *map[
 	return srv, captured
 }
 
-func invokeHook(t *testing.T, cfg Config, input map[string]any) hookOutput {
+// rawHookOutput is the hook's answer as Claude Code reads it.
+func rawHookOutput(t *testing.T, cfg Config, input map[string]any) string {
 	t.Helper()
-	raw, _ := json.Marshal(input)
+	raw, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := runHook(bytes.NewReader(raw), &out, cfg); err != nil {
 		t.Fatalf("runHook: %v", err)
 	}
+	return strings.TrimSpace(out.String())
+}
+
+func invokeHook(t *testing.T, cfg Config, input map[string]any) hookOutput {
+	t.Helper()
+	raw := rawHookOutput(t, cfg, input)
 	var parsed hookOutput
-	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
-		t.Fatalf("hook output is not JSON: %v (%s)", err, out.String())
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("hook output is not JSON: %v (%s)", err, raw)
 	}
 	return parsed
 }

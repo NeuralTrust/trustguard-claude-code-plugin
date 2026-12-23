@@ -223,6 +223,9 @@ Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 (`oauthAccount.emailAddress`). `consumer_id` is only sent when set via
 `TRUSTGUARD_CONSUMER_ID` or `consumer_id` in config; otherwise it is omitted.
 
+In Monitor (`report`) the model is told nothing: the person sees a warning on a
+flagged prompt (`report_notice: false` turns it off) and nothing on a tool call.
+
 ## Layout
 
 | Path | Role |
