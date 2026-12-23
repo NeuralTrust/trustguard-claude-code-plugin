@@ -218,6 +218,16 @@ Or `claude --plugin-dir ./trustguard` from a clone.
 | `PreToolUse` (any tool, `Bash` included) | `mcp` tools/call | input | `permissionDecision: "deny"` | `permissionDecision: "ask"` |
 | `PostToolUse` | `mcp` result | output | `decision: "block"` + untrusted guidance | allowed — must not re-challenge an approved tool |
 
+### Mask (`transform`) verdicts
+
+A mask is never forwarded as the original text. `transform_action` is still accepted in config files but no longer decides what happens to a mask.
+
+| Event | Mask |
+| --- | --- |
+| `UserPromptSubmit` | denied (`decision: "block"`): Claude Code cannot rewrite a prompt |
+| `PreToolUse` | masked arguments applied through `updatedInput`; denied if `transformed_payload` is missing or has no arguments object |
+| `PostToolUse` | masked text applied through `updatedToolOutput` for string and shell results; any other result shape keeps `decision: "block"` + untrusted guidance (the tool already ran) |
+
 Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 `attributes.user.email` is the account email from `~/.claude.json`
 (`oauthAccount.emailAddress`). `consumer_id` is only sent when set via
