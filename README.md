@@ -220,8 +220,11 @@ Or `claude --plugin-dir ./trustguard` from a clone.
 
 Stamps: `collector.type=ide`, `source.application=claude-code-plugin`,
 `attributes.user.email` is the account email from `~/.claude.json`
-(`oauthAccount.emailAddress`). `consumer_id` is only sent when set via
-`TRUSTGUARD_CONSUMER_ID` or `consumer_id` in config; otherwise it is omitted.
+(`oauthAccount.emailAddress`). `attributes.claude_code` carries the event's
+metadata (`permission_mode`, and `agent_id` and `agent_type` in a subagent)
+plus `plugin_version` and, when `CI` is true, `ci: "true"`. `consumer_id` is
+only sent when set via `TRUSTGUARD_CONSUMER_ID` or `consumer_id` in config;
+otherwise it is omitted.
 
 In Monitor (`report`) the model is told nothing: the person sees a warning on a
 flagged prompt (`report_notice: false` turns it off) and nothing on a tool call.

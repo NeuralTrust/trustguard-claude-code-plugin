@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 const policyReason = "The command matched a rule of your organization. Change approach."
 
@@ -67,5 +70,56 @@ func TestMonitorTellsTheModelNothing(t *testing.T) {
 				t.Fatalf("output = %+v, want %+v", out, want)
 			}
 		})
+	}
+}
+
+func TestEvaluateStampsPluginInfoAndAgent(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("TRUSTGUARD_CLAUDE_CODE_SYSTEM_CONFIG", filepath.Join(dir, "missing-system.json"))
+	t.Setenv("TRUSTGUARD_CLAUDE_CODE_CONFIG", filepath.Join(dir, "missing-user.json"))
+	t.Setenv("TRUSTGUARD_API_KEY", "tgk_test")
+	t.Setenv("TRUSTGUARD_BROKER", "off")
+	t.Setenv("TRUSTGUARD_TIMEOUT_MS", "")
+	for _, tc := range []struct {
+		ci   string
+		want any
+	}{
+		{"true", "true"},
+		{"TRUE", "true"},
+		{"1", "true"},
+		{" true ", "true"},
+		{"false", nil},
+		{"0", nil},
+		{"", nil},
+		{"not-a-bool", nil},
+	} {
+		// Claude Code attributes of MCP tools are projected from a fixed list.
+		for _, tool := range []string{"Bash", "mcp__fs__read"} {
+			t.Run("CI="+tc.ci+"/"+tool, func(t *testing.T) {
+				srv, captured := stubGuard(t, EvaluateResponse{Status: "allow"})
+				t.Setenv("CI", tc.ci)
+				t.Setenv("TRUSTGUARD_DATA_URL", srv.URL)
+				in := hookEvent("PreToolUse")
+				in["tool_name"] = tool
+				in["permission_mode"] = "acceptEdits"
+				in["agent_id"] = "a_1"
+				in["agent_type"] = "general-purpose"
+				_ = invokeHook(t, loadConfig(), in)
+
+				got := hookAttr(t, captured, "claude_code")
+				for key, want := range map[string]any{
+					"plugin_version":  integrationVersion,
+					"ci":              tc.want,
+					"permission_mode": "acceptEdits",
+					"agent_id":        "a_1",
+					"agent_type":      "general-purpose",
+				} {
+					if got[key] != want {
+						t.Errorf("attributes.claude_code.%s = %v, want %v", key, got[key], want)
+					}
+				}
+			})
+		}
 	}
 }

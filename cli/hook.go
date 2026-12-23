@@ -166,6 +166,11 @@ func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput 
 
 // buildEvaluateRequest maps one Claude Code event onto the /v1/evaluate contract.
 func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (EvaluateRequest, bool) {
+	if hookAttrs == nil {
+		hookAttrs = map[string]any{}
+	}
+	stampPluginInfo(hookAttrs, cfg)
+	stampRemoteSession(hookAttrs)
 	base := EvaluateRequest{
 		Direction:  "input",
 		SessionID:  in.SessionID,
@@ -177,7 +182,6 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 		},
 	}
 	stampUserEmail(base.Attributes, claudeAccountEmail())
-	stampRemoteSession(base.Attributes)
 
 	switch in.HookEventName {
 	case "UserPromptSubmit":
@@ -519,18 +523,22 @@ func stampUserEmail(attrs map[string]any, email string) {
 // session runs in a cloud container and not on the member's computer:
 // attributes.claude_code.remote, and the cloud session's id when Claude Code
 // sets it.
-func stampRemoteSession(attrs map[string]any) {
+func stampRemoteSession(hookAttrs map[string]any) {
 	if os.Getenv("CLAUDE_CODE_REMOTE") != "true" {
 		return
 	}
-	cc, _ := attrs["claude_code"].(map[string]any)
-	if cc == nil {
-		cc = map[string]any{}
-		attrs["claude_code"] = cc
-	}
-	cc["remote"] = true
+	hookAttrs["remote"] = true
 	if id := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID")); id != "" {
-		cc["remote_session_id"] = id
+		hookAttrs["remote_session_id"] = id
+	}
+}
+
+// stampPluginInfo adds what the plugin itself knows to attributes.claude_code:
+// its version and, only in CI, ci="true".
+func stampPluginInfo(hookAttrs map[string]any, cfg Config) {
+	hookAttrs["plugin_version"] = integrationVersion
+	if cfg.ci {
+		hookAttrs["ci"] = "true"
 	}
 }
 

@@ -54,6 +54,9 @@ type Config struct {
 	// broker or consent setting. Locked fields then refuse user-file and env overrides so
 	// a developer cannot disable or redirect the org firewall.
 	managed bool
+
+	// ci is sent as attributes.claude_code.ci: the CI variable is a true boolean.
+	ci bool
 }
 
 // ConsentConfig binds verified consent to a Claude Code MCP connection.
@@ -169,6 +172,8 @@ func applyOverlay(cfg *Config, overlay Config) {
 }
 
 func applyEnv(cfg *Config) {
+	// A CI value that is not a boolean leaves ci false.
+	cfg.ci, _ = strconv.ParseBool(strings.TrimSpace(os.Getenv("CI")))
 	if v := os.Getenv("TRUSTGUARD_DATA_URL"); v != "" && !cfg.managed {
 		cfg.DataURL = v
 	}
