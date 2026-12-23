@@ -105,10 +105,11 @@ try {
     $bin = Join-Path $binDir "trustguard-claude-code-$Version.exe"
     if ((Test-Path $bin) -and -not $InstallOnly) { Invoke-Hook $bin }
 
-    $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
-        'AMD64' { 'amd64' }
-        'ARM64' { 'arm64' }
-        default { Exit-FailOpen "unsupported arch $($env:PROCESSOR_ARCHITECTURE); install trustguard-claude-code manually" }
+    $arch = $null
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') { $arch = 'amd64' }
+    elseif ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $arch = 'arm64' }
+    if (-not $arch) {
+        Exit-FailOpen "unsupported arch $($env:PROCESSOR_ARCHITECTURE); install trustguard-claude-code manually"
     }
     $wantSha = $Sha256[$arch]
     if (-not $wantSha) {

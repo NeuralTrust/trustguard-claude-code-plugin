@@ -58,6 +58,17 @@ expect "consent block locks fail_mode" "$deny" \
   "$(boot_run TRUSTGUARD_CLAUDE_CODE_SYSTEM_CONFIG="$tmp/consent-closed.json" TRUSTGUARD_FAIL_MODE=open)"
 expect "empty HOME and closed env denies" "$deny" "$(boot_run HOME= TRUSTGUARD_FAIL_MODE=closed TRUSTGUARD_CLAUDE_CODE_CONFIG=)"
 
+printf '{"fail_mode":"closed","consent":\n  {"mcp_server":"x"}}\n' > "$tmp/consent-multiline-closed.json"
+expect "multi-line consent block locks fail_mode" "$deny" \
+  "$(boot_run TRUSTGUARD_CLAUDE_CODE_SYSTEM_CONFIG="$tmp/consent-multiline-closed.json" TRUSTGUARD_FAIL_MODE=open)"
+
+# An unset HOME must not abort the script under set -u: closed still denies.
+expect "unset HOME and closed env denies" "$deny" \
+  "$(printf '{"hook_event_name":"PreToolUse"}' | env -i PATH="/usr/bin:/bin" TRUSTGUARD_FAIL_MODE=closed \
+      TRUSTGUARD_CLAUDE_CODE_DOWNLOAD_BASE="http://127.0.0.1:9" \
+      TRUSTGUARD_CLAUDE_CODE_SYSTEM_CONFIG="$tmp/none-system.json" TRUSTGUARD_CLAUDE_CODE_CONFIG= \
+      /bin/sh "$boot" 2>/dev/null)"
+
 : > "$tmp/not-a-dir"
 expect "closed denies when the bin dir cannot be created" "$deny" \
   "$(boot_run TRUSTGUARD_FAIL_MODE=closed TRUSTGUARD_CLAUDE_CODE_BIN_DIR="$tmp/not-a-dir/bin")"

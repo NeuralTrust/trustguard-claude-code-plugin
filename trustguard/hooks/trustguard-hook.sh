@@ -17,7 +17,7 @@ set -u
 
 VERSION="0.1.27"
 BASE_URL="${TRUSTGUARD_CLAUDE_CODE_DOWNLOAD_BASE:-https://github.com/NeuralTrust/trustguard-claude-code-plugin/releases/download}"
-BIN_DIR="${TRUSTGUARD_CLAUDE_CODE_BIN_DIR:-$HOME/.trustguard/bin}"
+BIN_DIR="${TRUSTGUARD_CLAUDE_CODE_BIN_DIR:-${HOME:-}/.trustguard/bin}"
 # --install-now (SessionStart): install in the foreground, within the hook's
 # timeout in hooks.json, instead of in the background.
 INSTALL_NOW=0
@@ -34,6 +34,7 @@ SHA256_windows_amd64="cd0ccc30a843f68244bbbd450905da905ab285751ec85044d6083ab8b1
 SHA256_windows_arm64="1dd713bf0ca2f271599aa13c085512c3a5661e250a80d6187cbf333a165076a2"
 
 # json_field FILE KEY prints the first string value of KEY in FILE, or nothing.
+# Keys must be flat, lowercase and unique (the files are machine-written).
 json_field() {
     [ -r "$1" ] || return 0
     grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$1" 2>/dev/null | head -n 1 |
@@ -56,7 +57,7 @@ fail_mode_closed() {
     MANAGED_KEY=$(json_field "$SYS_CFG" api_key | tr -d '[:space:]')
     MANAGED_BROKER=$(json_field "$SYS_CFG" broker | tr -d '[:space:]')
     if [ -z "$MANAGED_KEY" ] && [ -z "$MANAGED_BROKER" ] &&
-        ! { [ -r "$SYS_CFG" ] && grep -q '"consent"[[:space:]]*:[[:space:]]*{' "$SYS_CFG" 2>/dev/null; }; then
+        ! { [ -r "$SYS_CFG" ] && tr -d '\n\r' < "$SYS_CFG" 2>/dev/null | grep -q '"consent"[[:space:]]*:[[:space:]]*{'; }; then
         USER_MODE=$(json_field "$USER_CFG" fail_mode)
         [ -n "$USER_MODE" ] && MODE="$USER_MODE"
         [ -n "${TRUSTGUARD_FAIL_MODE:-}" ] && MODE="$TRUSTGUARD_FAIL_MODE"
