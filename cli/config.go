@@ -24,9 +24,7 @@ type Config struct {
 	// FailMode decides the verdict when TrustGuard is unreachable or errors:
 	// "open" allows, "closed" denies.
 	FailMode string `json:"fail_mode"`
-	// TransformAction is still parsed so existing config files load, but a mask
-	// (`transform`) verdict ignores it: it is applied where Claude Code can
-	// rewrite the content and denied otherwise.
+	// TransformAction is parsed so existing config files load; a mask ignores it.
 	TransformAction string `json:"transform_action"`
 	// ReportNotice attaches a user-visible warning when findings are report-only.
 	ReportNotice *bool `json:"report_notice"`
@@ -104,8 +102,7 @@ func systemConfigPath() string {
 //
 //   - Managed (enterprise): the MDM system file carries a key, broker or consent
 //     configuration. The user file and env cannot replace them or their endpoint.
-//     Soft prefs (timeout, transform_action, events, consumer_id) still
-//     layer normally.
+//     Soft prefs (timeout, events, consumer_id) layer normally.
 //   - Local / BYO: no managed key. User file then env win, as before.
 func loadConfig() Config {
 	cfg := Config{}
