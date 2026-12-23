@@ -229,6 +229,13 @@ otherwise it is omitted.
 In Monitor (`report`) the model is told nothing: the person sees a warning on a
 flagged prompt (`report_notice: false` turns it off) and nothing on a tool call.
 
+When the block of a tool call carries `stop_agent: true` (the model ignored earlier
+blocks of the same call), the hook also answers `continue: false` with the same
+message as `stopReason`, and Claude Code ends the turn. In a subagent it ends only
+the subagent: its parent goes on. On other events the hook ignores `stop_agent`: on a
+prompt or a successful tool result `continue: false` makes Claude Code drop the
+block.
+
 ## Layout
 
 | Path | Role |

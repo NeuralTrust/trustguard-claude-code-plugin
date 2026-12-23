@@ -45,6 +45,7 @@ type hookInput struct {
 // the portable deny for prompts and post-tool feedback.
 type hookOutput struct {
 	Continue           *bool               `json:"continue,omitempty"`
+	StopReason         string              `json:"stopReason,omitempty"`
 	Decision           string              `json:"decision,omitempty"`
 	Reason             string              `json:"reason,omitempty"`
 	SystemMessage      string              `json:"systemMessage,omitempty"`
@@ -76,6 +77,9 @@ type verdict struct {
 	// notice reaches the person only, and only on a prompt.
 	notice        string
 	fromTransform bool
+	// stopAgent ends the agent's turn on a denied tool call, with userMessage as
+	// the reason.
+	stopAgent bool
 }
 
 func runHook(stdin io.Reader, stdout io.Writer, cfg Config) error {
@@ -308,7 +312,11 @@ func applyVerdict(cfg Config, res *EvaluateResponse) verdict {
 	reason := primaryReason(res.Findings)
 	switch res.Status {
 	case "block":
-		return verdict{permission: permissionDeny, userMessage: blockedMessage}
+		return verdict{
+			permission:  permissionDeny,
+			userMessage: blockedMessage,
+			stopAgent:   res.StopAgent,
+		}
 	case "transform":
 		msg := "TrustGuard detected sensitive data"
 		if reason != "" {
@@ -430,13 +438,20 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 
 	case "PreToolUse":
 		if v.permission == permissionDeny {
-			return hookOutput{
+			out := hookOutput{
 				HookSpecificOutput: &hookSpecificOutput{
 					HookEventName:            "PreToolUse",
 					PermissionDecision:       "deny",
 					PermissionDecisionReason: v.userMessage,
 				},
 			}
+			// Only here: on a prompt or a result, continue:false makes Claude Code
+			// drop the block, and the model reads the blocked text in the next turn.
+			if v.stopAgent {
+				out.Continue = new(false)
+				out.StopReason = v.userMessage
+			}
+			return out
 		}
 		if v.permission == permissionAsk {
 			return hookOutput{

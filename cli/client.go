@@ -30,9 +30,12 @@ type EvaluateRequest struct {
 
 // EvaluateResponse mirrors TrustGuard's findings envelope (docs/api/findings.md).
 type EvaluateResponse struct {
-	ConsentID          string         `json:"consent_id"`
-	ConsentURL         string         `json:"consent_url"`
-	Status             string         `json:"status"`
+	ConsentID  string `json:"consent_id"`
+	ConsentURL string `json:"consent_url"`
+	Status     string `json:"status"`
+	// StopAgent comes only with a block: the model ignored earlier blocks of the
+	// same call, so the agent must end.
+	StopAgent          bool           `json:"stop_agent"`
 	Findings           []Finding      `json:"findings"`
 	TraceID            string         `json:"trace_id"`
 	RequestID          string         `json:"request_id"`
