@@ -784,3 +784,44 @@ func TestPostToolUseBlockOnBuiltInToolKeepsUntrustedFlag(t *testing.T) {
 		t.Fatalf("expected the untrusted flag, got %+v", out)
 	}
 }
+
+func TestPostToolUseMaskDoesNotRewriteOverBudgetOrMismatchedOutput(t *testing.T) {
+	long := strings.Repeat("x", 64) + " sk-test"
+	for name, tc := range map[string]struct {
+		tool     string
+		response any
+		masked   map[string]any
+		budget   int
+		withheld bool
+	}{
+		"read over budget": {"Read", map[string]any{"type": "text", "file": map[string]any{"content": long}},
+			maskedResult(`{"type":"text","file":{"content":"[REDACTED]"}}`), 32, false},
+		"mcp over budget": {"mcp__invoices__get_invoice", []any{map[string]any{"type": "text", "text": long}},
+			maskedResult("[REDACTED]"), 32, true},
+		"mcp block count mismatch": {"mcp__invoices__get_invoice",
+			[]any{map[string]any{"type": "text", "text": "key sk-test"}, map[string]any{"type": "text", "text": "ok"}},
+			maskedResult("key [REDACTED]"), 0, true},
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: tc.masked})
+		cfg := testConfig(srv.URL)
+		if tc.budget > 0 {
+			cfg.MaxContentBytes = tc.budget
+		}
+		out := invokeHook(t, cfg, map[string]any{
+			"hook_event_name": "PostToolUse",
+			"tool_name":       tc.tool,
+			"tool_response":   tc.response,
+			"session_id":      "thr_1",
+		})
+		if tc.withheld {
+			text, _ := out.HookSpecificOutput.UpdatedToolOutput.(string)
+			if !strings.Contains(text, "withheld by policy") || strings.Contains(text, "sk-test") {
+				t.Errorf("%s: expected the result to be withheld, got %+v", name, out)
+			}
+			continue
+		}
+		if out.Decision != "block" || out.HookSpecificOutput.UpdatedToolOutput != nil {
+			t.Errorf("%s: expected the untrusted flag, got %+v", name, out)
+		}
+	}
+}
