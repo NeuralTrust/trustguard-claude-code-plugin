@@ -252,12 +252,12 @@ When TrustGuard answers `block`, the hook says
 `TrustGuard blocked this action: <reason>`. When it answers `ask` for a prompt or a
 tool call, the hook says `TrustGuard needs your approval: <reason>`, unless the
 call needs verified tool consent, which opens the consent page instead. The reason
-is `evidence.reason` of the first finding with that action that has one, skipping
+is `evidence.public_reason` of the first finding with that action that has one, skipping
 controls that did not run (`not_executed`), kept to one printable line of at most
 1 KiB. Without one, a block says `TrustGuard blocked this action` and an ask says
-`A TrustGuard policy needs your approval to continue.` Self-hosted TrustGuard older than
-v0.51.1 does not mark the controls that did not run, so their internal code can show
-as the reason.
+`A TrustGuard policy needs your approval to continue.` A TrustGuard that does not send
+that field yet gets these two texts. When only a tool's result is blocked, the hook says
+`TrustGuard blocked this tool result` and that the call was already made.
 
 In Monitor (`report`) the model is told nothing: the person sees a warning on a
 flagged prompt (`report_notice: false` turns it off) and nothing on a tool call.

@@ -172,11 +172,11 @@ func TestToolFailureVerdict(t *testing.T) {
 		{"report", `{}`},
 		{"ask", `{}`},
 		{"transform", `{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"TrustGuard detected sensitive data: dangerous command (code_sanitation)\n` + untrustedGuidance + `"}}`},
-		{"block", `{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"TrustGuard blocked this action: the rule matched the result.\n` + untrustedGuidance + `"}}`},
+		{"block", `{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"TrustGuard blocked this tool result: the rule matched the result.\n` + untrustedGuidance + `"}}`},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			srv, _ := stubGuard(t, EvaluateResponse{Status: tc.status, Findings: []Finding{
-				reasonFinding(tc.status, map[string]any{"reason": "the rule matched the result."}),
+				reasonFinding(tc.status, map[string]any{"public_reason": "the rule matched the result."}),
 			}})
 			if got := rawHookOutput(t, testConfig(srv.URL), failedTool(t, failedBash)); got != tc.want {
 				t.Fatalf("output = %s, want %s", got, tc.want)
