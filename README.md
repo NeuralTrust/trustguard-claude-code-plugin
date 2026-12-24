@@ -248,15 +248,27 @@ plus `plugin_version` and, when `CI` is true, `ci: "true"`. `consumer_id` is
 only sent when set via `TRUSTGUARD_CONSUMER_ID` or `consumer_id` in config;
 otherwise it is omitted.
 
+When TrustGuard answers `block`, the hook says
+`TrustGuard blocked this action: <reason>`. When it answers `ask` for a prompt or a
+tool call, the hook says `TrustGuard needs your approval: <reason>`, unless the
+call needs verified tool consent, which opens the consent page instead. The reason
+is `evidence.public_reason` of the first finding with that action that has one, skipping
+controls that did not run (`not_executed`), kept to one printable line of at most
+1 KiB. Without one, a block says `TrustGuard blocked this action` and an ask says
+`A TrustGuard policy needs your approval to continue.` A TrustGuard that does not send
+that field yet gets these two texts. When only a tool's result is blocked, the hook says
+`TrustGuard blocked this tool result` and that the call was already made.
+
 In Monitor (`report`) the model is told nothing: the person sees a warning on a
 flagged prompt (`report_notice: false` turns it off) and nothing on a tool call.
 
 When the block of a tool call carries `stop_agent: true` (the model ignored earlier
 blocks of the same call), the hook also answers `continue: false` with the same
 message as `stopReason`, and Claude Code ends the turn. In a subagent it ends only
-the subagent: its parent goes on. On other events the hook ignores `stop_agent`: on a
-prompt or a successful tool result `continue: false` makes Claude Code drop the
-block, and on `PostToolUseFailure` Claude Code ignores it.
+the subagent: its parent goes on. The reason shown is then the one of the
+`runaway_execution` finding, if it has one. On other events the hook ignores
+`stop_agent`: on a prompt or a successful tool result `continue: false` makes Claude
+Code drop the block, and on `PostToolUseFailure` Claude Code ignores it.
 
 ## Layout
 
