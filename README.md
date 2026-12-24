@@ -216,7 +216,7 @@ Or `claude --plugin-dir ./trustguard` from a clone.
 | --- | --- | --- | --- | --- |
 | `UserPromptSubmit` | `llm` | input | `decision: "block"` | continues with a warning (no confirmation UI) |
 | `PreToolUse` (any tool, `Bash` included) | `mcp` tools/call | input | `permissionDecision: "deny"` | `permissionDecision: "ask"` |
-| `PostToolUse` | `mcp` result | output | `decision: "block"` + untrusted guidance | allowed — must not re-challenge an approved tool |
+| `PostToolUse` | `mcp` result | output | MCP tools: the result is replaced with the block reason through `updatedToolOutput`. Built-in tools: `decision: "block"` + untrusted guidance, because Claude Code rejects a replacement that does not match the tool's output shape | allowed — must not re-challenge an approved tool |
 | `PostToolUseFailure` (the tool failed) | `mcp` result with `isError: true` | output | untrusted guidance as `additionalContext`: the model still sees the error | allowed, as in `PostToolUse` |
 
 Turning `PostToolUse` off in `events` also turns `PostToolUseFailure` off, unless
@@ -235,7 +235,7 @@ The original text of a mask is never forwarded where the hook can prevent it. `t
 | --- | --- |
 | `UserPromptSubmit` | denied (`decision: "block"`): Claude Code cannot rewrite a prompt |
 | `PreToolUse` | MCP and file tools: masked input applied through `updatedInput`; shell commands (`Bash`, `PowerShell`): denied, because mask tokens are shell globs. Denied too if `transformed_payload` is missing or has no non-empty arguments object |
-| `PostToolUse` | masked text applied through `updatedToolOutput` for string and shell results. When the output cannot be rewritten (shape not rewritable, payload missing or invalid), the model still sees the original output and it is only flagged untrusted (`decision: "block"` + untrusted guidance; the tool already ran) |
+| `PostToolUse` | masked text applied through `updatedToolOutput` for string, shell, JSON (such as `Read`) and MCP results. A JSON result is rewritten only when the masked copy keeps its keys and value types. When the output cannot be rewritten (shape changed, MCP `structuredContent`, payload missing or invalid), an MCP result is replaced with the block reason; a built-in tool's output stays visible and is only flagged untrusted (`decision: "block"` + untrusted guidance; the tool already ran) |
 | `PostToolUseFailure` | cannot be rewritten: the model still sees the error, with untrusted guidance as `additionalContext` |
 
 In auto mode, Claude Code can still deny a call whose input was rewritten.
