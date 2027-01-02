@@ -522,6 +522,14 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 				}}
 			}
 		}
+		if postToolUntrusted(v) && strings.HasPrefix(in.ToolName, "mcp__") {
+			// An MCP result may be any text, so the model gets only the reason. Built-in
+			// tools reject a replacement of another shape, so they keep the flag below.
+			return hookOutput{HookSpecificOutput: &hookSpecificOutput{
+				HookEventName:     "PostToolUse",
+				UpdatedToolOutput: withheldResultMessage(v),
+			}}
+		}
 		out := hookOutput{}
 		if postToolUntrusted(v) {
 			out.Decision = "block"
@@ -547,6 +555,14 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 	default:
 		return hookOutput{}
 	}
+}
+
+func withheldResultMessage(v verdict) string {
+	msg := strings.TrimRight(v.userMessage, ". ")
+	if msg == "" {
+		msg = "TrustGuard blocked this tool result"
+	}
+	return msg + ". The tool result was withheld by policy."
 }
 
 func untrustedResultMessage(v verdict) string {
@@ -600,11 +616,97 @@ func maskedToolOutput(in hookInput, masked map[string]any, budget int) (any, boo
 		}
 		return texts[0], true
 	}
-	if kind != "shell" {
+	switch kind {
+	case "shell":
+		return maskedShellOutput(in.ToolResponse, texts, budget)
+	case "mcp":
+		return maskedMCPOutput(in.ToolResponse, texts)
+	default:
+		return maskedJSONOutput(in.ToolResponse, texts, budget)
+	}
+}
+
+// maskedJSONOutput decodes the masked copy of a tool_response sent whole as JSON
+// text, such as Read's file object. Claude Code drops a replacement that does not
+// match the tool's output schema and shows the original, so the masked value must
+// have the same shape.
+func maskedJSONOutput(raw json.RawMessage, texts []string, budget int) (any, bool) {
+	sent := strings.TrimSpace(string(raw))
+	if len(texts) != 1 || len(sent) > budget || !json.Valid([]byte(texts[0])) {
 		return nil, false
 	}
+	var original, value any
+	if decodeNumbers([]byte(sent), &original) != nil || decodeNumbers([]byte(texts[0]), &value) != nil {
+		return nil, false
+	}
+	return value, sameShape(original, value)
+}
+
+// sameShape reports whether b has the keys, array lengths and value types of a.
+func sameShape(a, b any) bool {
+	switch av := a.(type) {
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for k, v := range av {
+			w, has := bv[k]
+			if !has || !sameShape(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !sameShape(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return fmt.Sprintf("%T", a) == fmt.Sprintf("%T", b)
+	}
+}
+
+// maskedMCPOutput rebuilds an MCP result, a bare content array or a CallToolResult,
+// from its masked text blocks. A result with structuredContent is not rewritten:
+// its values are not in the masked blocks.
+func maskedMCPOutput(raw json.RawMessage, texts []string) (any, bool) {
+	content := make([]any, len(texts))
+	for i, text := range texts {
+		content[i] = map[string]any{"type": "text", "text": text}
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		return content, len(list) == len(texts)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, false
+	}
+	if _, has := fields["structuredContent"]; has {
+		return nil, false
+	}
+	if json.Unmarshal(fields["content"], &list) != nil || len(list) != len(texts) {
+		return nil, false
+	}
+	var result map[string]any
+	if decodeNumbers(raw, &result) != nil {
+		return nil, false
+	}
+	result["content"] = content
+	return result, true
+}
+
+// maskedShellOutput puts the masked text back into stdout and stderr.
+func maskedShellOutput(raw json.RawMessage, texts []string, budget int) (any, bool) {
 	var fields map[string]any
-	if json.Unmarshal(in.ToolResponse, &fields) != nil {
+	if json.Unmarshal(raw, &fields) != nil {
 		return nil, false
 	}
 	// shellOutput sent stdout then stderr, skipping blank ones: map the blocks back.
